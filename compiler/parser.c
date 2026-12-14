@@ -54,6 +54,8 @@ static BalAstNode *parse_statement(Parser*p){
  if(take(p,BAL_T_LET)){n=node(BAL_N_LET,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected variable name after let");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_ASSIGN)){fail(p,"expected '=' in variable declaration");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_SHOW)){n=node(BAL_N_SHOW,tok);if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after show");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after show expression");goto bad;}return n;}
  if(take(p,BAL_T_RETURN)){n=node(BAL_N_RETURN,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
+ if(take(p,BAL_T_BREAK))return node(BAL_N_BREAK,tok);
+ if(take(p,BAL_T_CONTINUE))return node(BAL_N_CONTINUE,tok);
  if(take(p,BAL_T_IF)){n=node(BAL_N_IF,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;separators(p);BalAstNode*b=parse_block(p);if(!b)goto bad;append(n,b);separators(p);if(take(p,BAL_T_ELSE)){separators(p);b=parse_block(p);if(!b)goto bad;append(n,b);}return n;}
  if(take(p,BAL_T_WHILE)){n=node(BAL_N_WHILE,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_FOR)){n=node(BAL_N_FOR,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected loop variable after for");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_IN)){fail(p,"expected 'in' after loop variable");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
