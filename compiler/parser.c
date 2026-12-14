@@ -55,6 +55,7 @@ static BalAstNode *parse_statement(Parser*p){
  if(take(p,BAL_T_SHOW)){n=node(BAL_N_SHOW,tok);if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after show");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after show expression");goto bad;}return n;}
  if(take(p,BAL_T_RETURN)){n=node(BAL_N_RETURN,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_IMPORT)){n=node(BAL_N_IMPORT,tok);if(!is(p,BAL_T_STRING)){fail(p,"expected a quoted module path after import");goto bad;}append(n,node(BAL_N_STRING,*cur(p)));p->pos++;return n;}
+ if(take(p,BAL_T_CLASS)){n=node(BAL_N_CLASS,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected class name");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_TRY)){n=node(BAL_N_TRY_CATCH,tok);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);separators(p);if(!take(p,BAL_T_CATCH)){fail(p,"expected catch after try block");goto bad;}if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected error variable after catch");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_BREAK))return node(BAL_N_BREAK,tok);
  if(take(p,BAL_T_CONTINUE))return node(BAL_N_CONTINUE,tok);
