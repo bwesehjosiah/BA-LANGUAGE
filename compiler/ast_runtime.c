@@ -171,36 +171,36 @@ static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
     if(strcmp(name,"map")==0) {
-        if(args&&args->child){bal_runtime_error("map() expects no arguments.\\n");ast_runtime_error=1;return number_value(0);}
+        if(args&&args->child){bal_runtime_error("map() expects no arguments.\n");ast_runtime_error=1;return number_value(0);}
         AstValue result; memset(&result,0,sizeof(result)); result.is_map=1; result.map=calloc(1,sizeof(AstMap));
-        if(!result.map){bal_runtime_error("out of memory creating map.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!result.map){bal_runtime_error("out of memory creating map.\n");ast_runtime_error=1;return number_value(0);}
         snprintf(result.text,sizeof(result.text),"<map:0>"); return result;
     }
     if(strcmp(name,"set")==0) {
         AstValue v[3]; if(!builtin_collect_args(args,v,3,name))return number_value(0);
-        if(!v[0].is_map||!v[0].map||!v[1].is_string){bal_runtime_error("set() expects a map, string key, and value.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!v[0].is_map||!v[0].map||!v[1].is_string){bal_runtime_error("set() expects a map, string key, and value.\n");ast_runtime_error=1;return number_value(0);}
         const char *key=v[1].text;
         for(int i=0;i<v[0].map->count;i++) if(strcmp(v[0].map->items[i].key,key)==0){v[0].map->items[i].value=v[2];return number_value(1);}
-        if(v[0].map->count>=256){bal_runtime_error("map entry limit exceeded.\\n");ast_runtime_error=1;return number_value(0);}
+        if(v[0].map->count>=256){bal_runtime_error("map entry limit exceeded.\n");ast_runtime_error=1;return number_value(0);}
         AstMapEntry *items=realloc(v[0].map->items,(size_t)(v[0].map->count+1)*sizeof(AstMapEntry));
-        if(!items){bal_runtime_error("out of memory growing map.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!items){bal_runtime_error("out of memory growing map.\n");ast_runtime_error=1;return number_value(0);}
         v[0].map->items=items; AstMapEntry *entry=&items[v[0].map->count++];
         snprintf(entry->key,sizeof(entry->key),"%s",key); entry->value=v[2];
         snprintf(v[0].text,sizeof(v[0].text),"<map:%d>",v[0].map->count); return number_value(1);
     }
     if(strcmp(name,"get")==0||strcmp(name,"has_key")==0) {
         AstValue v[2]; if(!builtin_collect_args(args,v,2,name))return number_value(0);
-        if(!v[0].is_map||!v[0].map||!v[1].is_string){bal_runtime_error("%s() expects a map and string key.\\n",name);ast_runtime_error=1;return number_value(0);}
+        if(!v[0].is_map||!v[0].map||!v[1].is_string){bal_runtime_error("%s() expects a map and string key.\n",name);ast_runtime_error=1;return number_value(0);}
         for(int i=0;i<v[0].map->count;i++) if(strcmp(v[0].map->items[i].key,v[1].text)==0)return strcmp(name,"get")==0?v[0].map->items[i].value:number_value(1);
         if(strcmp(name,"has_key")==0)return number_value(0);
-        bal_runtime_error("get() key '%s' does not exist.\\n",v[1].text);ast_runtime_error=1;return number_value(0);
+        bal_runtime_error("get() key '%s' does not exist.\n",v[1].text);ast_runtime_error=1;return number_value(0);
     }
     if(strcmp(name,"keys")==0) {
         AstValue v[1]; if(!builtin_collect_args(args,v,1,name))return number_value(0);
-        if(!v[0].is_map||!v[0].map){bal_runtime_error("keys() expects a map.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!v[0].is_map||!v[0].map){bal_runtime_error("keys() expects a map.\n");ast_runtime_error=1;return number_value(0);}
         AstValue result; memset(&result,0,sizeof(result)); result.is_array=1; result.array=calloc(1,sizeof(AstArray));
-        if(!result.array){bal_runtime_error("out of memory creating keys array.\\n");ast_runtime_error=1;return number_value(0);}
-        for(int i=0;i<v[0].map->count;i++){AstValue *items=realloc(result.array->items,(size_t)(result.array->count+1)*sizeof(AstValue));if(!items){bal_runtime_error("out of memory growing keys array.\\n");ast_runtime_error=1;return number_value(0);}result.array->items=items;result.array->items[result.array->count++]=string_value(v[0].map->items[i].key);}
+        if(!result.array){bal_runtime_error("out of memory creating keys array.\n");ast_runtime_error=1;return number_value(0);}
+        for(int i=0;i<v[0].map->count;i++){AstValue *items=realloc(result.array->items,(size_t)(result.array->count+1)*sizeof(AstValue));if(!items){bal_runtime_error("out of memory growing keys array.\n");ast_runtime_error=1;return number_value(0);}result.array->items=items;result.array->items[result.array->count++]=string_value(v[0].map->items[i].key);}
         snprintf(result.text,sizeof(result.text),"<array:%d>",result.array->count);return result;
     }
     if(strcmp(name,"upper")==0||strcmp(name,"lower")==0||strcmp(name,"trim")==0) {
@@ -344,14 +344,14 @@ static AstValue eval_call(BalAstNode *n) {
     }
     if(strcmp(name,"to_string")==0) {
         if(!args||!args->child||args->child->next) {
-            bal_runtime_error("to_string() expects exactly one argument.\\n");
+            bal_runtime_error("to_string() expects exactly one argument.\n");
             ast_runtime_error=1;
             return string_value("");
         }
         AstValue value=eval(args->child);
         if(ast_runtime_error)return string_value("");
         if(value.is_array) {
-            bal_runtime_error("to_string() does not yet support arrays.\\n");
+            bal_runtime_error("to_string() does not yet support arrays.\n");
             ast_runtime_error=1;
             return string_value("");
         }
@@ -366,26 +366,26 @@ static AstValue eval_call(BalAstNode *n) {
     }
     if(strcmp(name,"sqrt")==0) {
         AstValue v[1]; if(!builtin_number_args(args,1,name,v))return number_value(0);
-        if(v[0].number<0) { bal_runtime_error("sqrt() requires a non-negative number.\\n");ast_runtime_error=1;return number_value(0); }
+        if(v[0].number<0) { bal_runtime_error("sqrt() requires a non-negative number.\n");ast_runtime_error=1;return number_value(0); }
         return number_value(bal_sqrt(v[0].number));
     }
     if(strcmp(name,"pow")==0) {
         AstValue v[2]; if(!builtin_number_args(args,2,name,v))return number_value(0);
         double exponent=v[1].number;
         if(exponent>10000||exponent< -10000||(double)(long long)exponent!=exponent) {
-            bal_runtime_error("pow() currently requires a whole-number exponent between -10000 and 10000.\\n");ast_runtime_error=1;return number_value(0);
+            bal_runtime_error("pow() currently requires a whole-number exponent between -10000 and 10000.\n");ast_runtime_error=1;return number_value(0);
         }
         long long power=(long long)exponent; int negative=power<0;
         unsigned long long count=(unsigned long long)(negative?-power:power);
         double base=v[0].number,result=1;
         while(count) { if(count&1)result*=base; count>>=1; if(count)base*=base; }
-        if(negative) { if(result==0){bal_runtime_error("pow() cannot raise zero to a negative exponent.\\n");ast_runtime_error=1;return number_value(0);} result=1/result; }
+        if(negative) { if(result==0){bal_runtime_error("pow() cannot raise zero to a negative exponent.\n");ast_runtime_error=1;return number_value(0);} result=1/result; }
         return number_value(result);
     }
     if(strcmp(name,"round")==0||strcmp(name,"floor")==0||strcmp(name,"ceil")==0) {
         AstValue v[1]; if(!builtin_number_args(args,1,name,v))return number_value(0);
         double x=v[0].number;
-        if(x>9.22e18||x< -9.22e18){bal_runtime_error("%s() input is outside the supported integer range.\\n",name);ast_runtime_error=1;return number_value(0);}
+        if(x>9.22e18||x< -9.22e18){bal_runtime_error("%s() input is outside the supported integer range.\n",name);ast_runtime_error=1;return number_value(0);}
         if(strcmp(name,"floor")==0)return number_value(bal_floor(x));
         if(strcmp(name,"ceil")==0)return number_value(bal_ceil(x));
         return number_value(x<0?(double)(long long)(x-0.5):(double)(long long)(x+0.5));
@@ -399,24 +399,24 @@ static AstValue eval_call(BalAstNode *n) {
         AstValue v=eval(args->child);
         if(v.is_array&&v.array)return number_value(v.array->count);
         if(v.is_string)return number_value((double)strlen(v.text));
-        bal_runtime_error("length() requires an array or string.\\n");ast_runtime_error=1;return number_value(0);
+        bal_runtime_error("length() requires an array or string.\n");ast_runtime_error=1;return number_value(0);
     }
     if(strcmp(name,"push")==0){
-        if(!args||!args->child||!args->child->next||args->child->next->next){bal_runtime_error("push() expects an array and one value.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!args||!args->child||!args->child->next||args->child->next->next){bal_runtime_error("push() expects an array and one value.\n");ast_runtime_error=1;return number_value(0);}
         AstValue arr=eval(args->child), item=eval(args->child->next);
         if(ast_runtime_error)return number_value(0);
-        if(!arr.is_array||!arr.array){bal_runtime_error("push() requires an array as its first argument.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!arr.is_array||!arr.array){bal_runtime_error("push() requires an array as its first argument.\n");ast_runtime_error=1;return number_value(0);}
         AstValue *items=realloc(arr.array->items,(size_t)(arr.array->count+1)*sizeof(AstValue));
-        if(!items){bal_runtime_error("out of memory growing array.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!items){bal_runtime_error("out of memory growing array.\n");ast_runtime_error=1;return number_value(0);}
         arr.array->items=items;arr.array->items[arr.array->count++]=item;
         snprintf(arr.text,sizeof(arr.text),"<array:%d>",arr.array->count);
         return number_value(arr.array->count);
     }
     if(strcmp(name,"pop")==0){
-        if(!args||!args->child||args->child->next){bal_runtime_error("pop() expects exactly one array.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!args||!args->child||args->child->next){bal_runtime_error("pop() expects exactly one array.\n");ast_runtime_error=1;return number_value(0);}
         AstValue arr=eval(args->child);
         if(ast_runtime_error)return number_value(0);
-        if(!arr.is_array||!arr.array||arr.array->count==0){bal_runtime_error("pop() requires a non-empty array.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!arr.is_array||!arr.array||arr.array->count==0){bal_runtime_error("pop() requires a non-empty array.\n");ast_runtime_error=1;return number_value(0);}
         return arr.array->items[--arr.array->count];
     }
     int fi=-1;
@@ -547,24 +547,24 @@ static void execute(BalAstNode *n) {
     }
     if(n->kind==BAL_N_ASSIGN){
         char name[100]; token_text(n->token,name,sizeof(name));
-        if(variable_index(name)<0){bal_runtime_error("cannot assign to unknown variable '%s'.\\n",name);ast_runtime_error=1;return;}
+        if(variable_index(name)<0){bal_runtime_error("cannot assign to unknown variable '%s'.\n",name);ast_runtime_error=1;return;}
         AstValue value=eval(child_at(n,0));if(!ast_runtime_error)variable_set(name,value);return;
     }
     if(n->kind==BAL_N_INDEX_ASSIGN){
         BalAstNode *target=child_at(n,0),*value_node=child_at(n,1);
-        if(!target||target->kind!=BAL_N_INDEX){bal_runtime_error("invalid array assignment target.\\n");ast_runtime_error=1;return;}
+        if(!target||target->kind!=BAL_N_INDEX){bal_runtime_error("invalid array assignment target.\n");ast_runtime_error=1;return;}
         AstValue base=eval(child_at(target,0)),ix=eval(child_at(target,1));
         if(ast_runtime_error)return;
         if(!base.is_array||!base.array||ix.is_string||ix.number<0||(int)ix.number!=ix.number||(int)ix.number>=base.array->count){
-            bal_runtime_error("array assignment index is out of range or invalid.\\n");ast_runtime_error=1;return;
+            bal_runtime_error("array assignment index is out of range or invalid.\n");ast_runtime_error=1;return;
         }
         AstValue value=eval(value_node);if(!ast_runtime_error)base.array->items[(int)ix.number]=value;return;
     }
     if(n->kind==BAL_N_SHOW){AstValue v=eval(child_at(n,0));if(!ast_runtime_error){if(v.is_array&&v.array){printf("[");for(int i=0;i<v.array->count;i++){if(i)printf(", ");printf("%s",v.array->items[i].text);}printf("]\n");}else printf("%s\n",v.text);}return;}
     if(n->kind==BAL_N_RETURN){if(ast_call_depth==0){bal_runtime_error("return is only valid inside a function.\n");ast_runtime_error=1;return;}ast_return_value=eval(child_at(n,0));if(!ast_runtime_error)ast_returning=1;return;}
-    if(n->kind==BAL_N_BREAK||n->kind==BAL_N_CONTINUE){if(ast_loop_depth<=0){bal_runtime_error("%s is only valid inside a loop.\\n",n->kind==BAL_N_BREAK?"break":"continue");ast_runtime_error=1;return;}if(n->kind==BAL_N_BREAK)ast_breaking=1;else ast_continuing=1;return;}
+    if(n->kind==BAL_N_BREAK||n->kind==BAL_N_CONTINUE){if(ast_loop_depth<=0){bal_runtime_error("%s is only valid inside a loop.\n",n->kind==BAL_N_BREAK?"break":"continue");ast_runtime_error=1;return;}if(n->kind==BAL_N_BREAK)ast_breaking=1;else ast_continuing=1;return;}
     if(n->kind==BAL_N_IF){AstValue c=eval(child_at(n,0));if(ast_runtime_error)return;if(!c.is_string&&c.number!=0)execute(child_at(n,1));else if(child_at(n,2))execute(child_at(n,2));return;}
-    if(n->kind==BAL_N_WHILE){int iterations=0;ast_loop_depth++;while(!ast_runtime_error&&!ast_returning&&!ast_breaking){AstValue c=eval(child_at(n,0));if(c.is_string||c.number==0)break;if(++iterations>100000){bal_runtime_error("loop iteration limit exceeded.\\n");ast_runtime_error=1;break;}ast_continuing=0;execute(child_at(n,1));if(ast_continuing)ast_continuing=0;}ast_loop_depth--;ast_breaking=ast_continuing=0;return;}
+    if(n->kind==BAL_N_WHILE){int iterations=0;ast_loop_depth++;while(!ast_runtime_error&&!ast_returning&&!ast_breaking){AstValue c=eval(child_at(n,0));if(c.is_string||c.number==0)break;if(++iterations>100000){bal_runtime_error("loop iteration limit exceeded.\n");ast_runtime_error=1;break;}ast_continuing=0;execute(child_at(n,1));if(ast_continuing)ast_continuing=0;}ast_loop_depth--;ast_breaking=ast_continuing=0;return;}
     if(n->kind==BAL_N_FOR){
         BalAstNode *var_node=child_at(n,0), *iterable=child_at(n,1);
         char var_name[100]; token_text(var_node->token,var_name,sizeof(var_name));
@@ -572,13 +572,13 @@ static void execute(BalAstNode *n) {
             AstValue first=eval(child_at(iterable,0)), last=eval(child_at(iterable,1));
             if(ast_runtime_error)return;
             if(first.is_string||last.is_string||(int)first.number!=first.number||(int)last.number!=last.number){
-                bal_runtime_error("range endpoints must be whole numbers.\\n");ast_runtime_error=1;return;
+                bal_runtime_error("range endpoints must be whole numbers.\n");ast_runtime_error=1;return;
             }
             long start=(long)first.number, end=(long)last.number, step=start<=end?1:-1;
             unsigned long iterations=0;
             ast_loop_depth++;
             for(long value=start;!ast_runtime_error&&!ast_returning&&!ast_breaking&&(step>0?value<=end:value>=end);value+=step){
-                if(++iterations>100000){bal_runtime_error("loop iteration limit exceeded.\\n");ast_runtime_error=1;break;}
+                if(++iterations>100000){bal_runtime_error("loop iteration limit exceeded.\n");ast_runtime_error=1;break;}
                 ast_continuing=0; variable_set(var_name,number_value((double)value)); execute(child_at(n,2)); if(ast_continuing)ast_continuing=0;
             }
             ast_loop_depth--; ast_breaking=ast_continuing=0;
@@ -586,10 +586,10 @@ static void execute(BalAstNode *n) {
         }
         AstValue collection=eval(iterable);
         if(ast_runtime_error)return;
-        if(!collection.is_array||!collection.array){bal_runtime_error("for-in requires an array or numeric range.\\n");ast_runtime_error=1;return;}
+        if(!collection.is_array||!collection.array){bal_runtime_error("for-in requires an array or numeric range.\n");ast_runtime_error=1;return;}
         ast_loop_depth++;
         for(int i=0;i<collection.array->count&&!ast_runtime_error&&!ast_returning&&!ast_breaking;i++){
-            if(i>=100000){bal_runtime_error("loop iteration limit exceeded.\\n");ast_runtime_error=1;break;}
+            if(i>=100000){bal_runtime_error("loop iteration limit exceeded.\n");ast_runtime_error=1;break;}
             ast_continuing=0; variable_set(var_name,collection.array->items[i]); execute(child_at(n,2)); if(ast_continuing)ast_continuing=0;
         }
         ast_loop_depth--; ast_breaking=ast_continuing=0;
