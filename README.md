@@ -230,3 +230,23 @@ show(account.get_balance())
 ```
 
 The runtime checks private property reads/writes and private method calls. `public` explicitly documents the default visibility. Static members are a separate planned feature and are not included in this stage.
+
+
+## Static methods and properties (v2.1)
+
+Use `static` to declare class-level properties and methods. Access them through the class name without constructing an object:
+
+```bal
+class Calculator {
+    static let version = "1.0"
+
+    static function add(a, b) {
+        return a + b
+    }
+}
+
+show(Calculator.version)
+show(Calculator.add(10, 20))
+```
+
+Static properties can be updated through the class name. Static methods do not receive `this`; instance methods and static methods are called through their respective object or class. Static members also support `private` visibility.
