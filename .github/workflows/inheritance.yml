@@ -16,5 +16,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y build-essential
       - name: Run BAL class and access modifier tests
         run: sh tests/test_classes.sh
+      - name: Run BAL static member tests
+        run: sh tests/test_classes.sh
       - name: Run BAL inheritance tests
         run: sh tests/test_inheritance.sh
