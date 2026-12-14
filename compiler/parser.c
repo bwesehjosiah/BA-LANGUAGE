@@ -23,7 +23,22 @@ static BalAstNode *parse_primary(Parser*p){
    if(!is(p,BAL_T_RIGHT_PAREN)){do{BalAstNode*v=parse_expr(p);if(!v){bal_ast_free(n);bal_ast_free(a);return NULL;}append(a,v);separators(p);}while(take(p,BAL_T_COMMA));}
    if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after arguments");bal_ast_free(n);bal_ast_free(a);return NULL;}
    BalAstNode*c=node(BAL_N_CALL,tok);if(!c){bal_ast_free(n);bal_ast_free(a);return NULL;}append(c,n);append(c,a);return c;
-  }return n;
+  }
+  while(take(p,BAL_T_LEFT_BRACKET)){
+   BalAstNode *idx=node(BAL_N_INDEX,tok);
+   BalAstNode *sub=parse_expr(p);
+   if(!sub||!take(p,BAL_T_RIGHT_BRACKET)){fail(p,"expected ']' after array index");bal_ast_free(n);bal_ast_free(idx);bal_ast_free(sub);return NULL;}
+   append(idx,n);append(idx,sub);n=idx;
+  }
+  return n;
+ }
+ if(take(p,BAL_T_LEFT_BRACKET)){
+  BalAstNode *arr=node(BAL_N_ARRAY,tok);if(!arr)return NULL;separators(p);
+  if(!is(p,BAL_T_RIGHT_BRACKET)){
+   do{BalAstNode *v=parse_expr(p);if(!v){bal_ast_free(arr);return NULL;}append(arr,v);separators(p);}while(take(p,BAL_T_COMMA));
+  }
+  if(!take(p,BAL_T_RIGHT_BRACKET)){fail(p,"expected ']' after array elements");bal_ast_free(arr);return NULL;}
+  return arr;
  }
  if(take(p,BAL_T_LEFT_PAREN)){n=parse_expr(p);if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')'");bal_ast_free(n);return NULL;}return n;}
  fail(p,"expected an expression");return NULL;
