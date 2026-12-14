@@ -398,7 +398,8 @@ static AstValue eval_call(BalAstNode *n) {
     if(strcmp(name,"length")==0){
         if(!args||!args->child||args->child->next){bal_runtime_error("length() expects exactly one argument.\n");ast_runtime_error=1;return number_value(0);}
         AstValue v=eval(args->child);
-        if(v.is_array&&v.array)return number_value(v.array->count);\n        if(v.is_map&&v.map)return number_value(v.map->count);
+        if(v.is_array&&v.array)return number_value(v.array->count);
+        if(v.is_map&&v.map)return number_value(v.map->count);
         if(v.is_string)return number_value((double)strlen(v.text));
         bal_runtime_error("length() requires an array or string.\n");ast_runtime_error=1;return number_value(0);
     }
