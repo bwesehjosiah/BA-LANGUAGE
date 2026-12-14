@@ -187,18 +187,18 @@ static AstValue eval_call(BalAstNode *n) {
     int class_id = class_index(name);
     if (class_id >= 0) {
         if (args && args->child) {
-            bal_runtime_error("class '%s' currently accepts no constructor arguments.\\n", name);
+            bal_runtime_error("class '%s' currently accepts no constructor arguments.\n", name);
             ast_runtime_error = 1;
             return number_value(0);
         }
         if (ast_object_count >= AST_MAX_OBJECTS) {
-            bal_runtime_error("object limit exceeded.\\n");
+            bal_runtime_error("object limit exceeded.\n");
             ast_runtime_error = 1;
             return number_value(0);
         }
         AstObject *object = calloc(1, sizeof(AstObject));
         if (!object) {
-            bal_runtime_error("out of memory creating object.\\n");
+            bal_runtime_error("out of memory creating object.\n");
             ast_runtime_error = 1;
             return number_value(0);
         }
