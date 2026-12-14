@@ -20,3 +20,5 @@ jobs:
         run: sh tests/test_parser.sh
       - name: Run BAL function tests
         run: sh tests/test_functions.sh
+      - name: Run BAL AST runtime tests
+        run: sh tests/test_ast_runtime.sh
