@@ -4,10 +4,15 @@ CC="${CC:-cc}"
 BIN="${TMPDIR:-/tmp}/bal-classes-test"
 "$CC" -std=c11 -Wall -Wextra compiler/main.c -o "$BIN"
 out="$("$BIN" examples/classes.bal 2>"$BIN.err" | tail -n +5)"
-printf '%s\n' "$out" | grep -Fqx "BAL class declaration parsed successfully!"
-printf '%s\n' "$out" | grep -Fqx "<Person object #1>"
-printf '%s\n' "$out" | grep -Fqx "<Person object #2>"
-[ "$(printf '%s\n' "$out" | grep -Fc '1')" -eq 2 ]
+expected=$(cat <<'OUT'
+BAL class declaration parsed successfully!
+<Person object #1>
+<Person object #2>
+1
+1
+OUT
+)
+[ "$out" = "$expected" ]
 cat > "$BIN.duplicate.bal" <<'BAL'
 class Person {
 }
