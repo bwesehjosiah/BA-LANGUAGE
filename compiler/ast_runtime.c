@@ -16,7 +16,7 @@ typedef struct AstMap AstMap;
 typedef struct AstObject AstObject;
 typedef struct AstProperty AstProperty;
 struct AstObject { char class_name[100]; unsigned long id; AstProperty *properties; int property_count; };
-struct AstValue { char name[100]; char text[512]; int is_string; int is_array; int is_map; int is_object; double number; AstArray *array; AstMap *map; AstObject *object; };
+struct AstValue { char name[100]; char text[512]; int is_string; int is_array; int is_map; int is_object; int is_super; double number; AstArray *array; AstMap *map; AstObject *object; };
 struct AstProperty { char name[100]; AstValue value; };
 typedef struct { char key[100]; AstValue value; } AstMapEntry;
 struct AstMap { AstMapEntry *items; int count; };
@@ -36,6 +36,7 @@ static unsigned long ast_object_count;
 static int ast_returning;
 static AstValue ast_return_value;
 static int ast_call_depth;
+static int ast_super_class_index = -1;
 static int ast_runtime_error;
 static char ast_error_message[512];
 static void bal_runtime_error(const char *format, ...) {
@@ -199,21 +200,28 @@ static AstValue string_split(const char *text, const char *separator) {
     return result;
 }
 
-static AstValue invoke_ast_callable(BalAstNode *params,BalAstNode *body,BalAstNode *args,const char *name,AstObject *receiver,int require_return){
+static AstValue invoke_ast_callable(BalAstNode *params,BalAstNode *body,BalAstNode *args,const char *name,AstObject *receiver,int declaring_class,int require_return){
  AstValue values[32];int argc=0;for(BalAstNode*a=args?args->child:NULL;a;a=a->next){if(argc>=32){bal_runtime_error("too many arguments for '%s'.\\n",name);ast_runtime_error=1;return number_value(0);}values[argc++]=eval(a);if(ast_runtime_error)return number_value(0);}
  int expected=0;for(BalAstNode*p=params?params->child:NULL;p;p=p->next)expected++;
  if(argc!=expected){bal_runtime_error("'%s' expects %d arguments, got %d.\\n",name,expected,argc);ast_runtime_error=1;return number_value(0);}
  if(ast_call_depth>=AST_MAX_CALL_DEPTH){bal_runtime_error("maximum function call depth exceeded.\\n");ast_runtime_error=1;return number_value(0);}
  AstVariable saved[AST_MAX_VARS];int saved_count=ast_var_count;memcpy(saved,ast_vars,sizeof(ast_vars));
- int was_returning=ast_returning;AstValue previous_return=ast_return_value;int saved_loop_depth=ast_loop_depth;
- ast_loop_depth=0;ast_breaking=ast_continuing=0;ast_returning=0;ast_return_value=number_value(0);ast_call_depth++;
+ int was_returning=ast_returning;AstValue previous_return=ast_return_value;int saved_loop_depth=ast_loop_depth;int saved_super_class=ast_super_class_index;
+ ast_loop_depth=0;ast_breaking=ast_continuing=0;ast_super_class_index=(declaring_class>=0&&ast_classes[declaring_class].parent[0])?class_index(ast_classes[declaring_class].parent):-1;ast_returning=0;ast_return_value=number_value(0);ast_call_depth++;
  if(receiver){AstValue self;memset(&self,0,sizeof(self));self.is_object=1;self.object=receiver;snprintf(self.text,sizeof(self.text),"<%s object #%lu>",receiver->class_name,receiver->id);variable_set("this",self);}
  int index=0;for(BalAstNode*p=params?params->child:NULL;p;p=p->next){char param[100];token_text(p->token,param,sizeof(param));variable_set(param,values[index++]);}
  execute(body);AstValue result=ast_return_value;int returned=ast_returning;ast_call_depth--;
- memcpy(ast_vars,saved,sizeof(ast_vars));ast_var_count=saved_count;ast_returning=was_returning;ast_return_value=previous_return;ast_loop_depth=saved_loop_depth;ast_breaking=ast_continuing=0;
+ memcpy(ast_vars,saved,sizeof(ast_vars));ast_var_count=saved_count;ast_returning=was_returning;ast_return_value=previous_return;ast_loop_depth=saved_loop_depth;ast_super_class_index=saved_super_class;ast_breaking=ast_continuing=0;
  if(ast_runtime_error)return number_value(0);if(require_return&&!returned){bal_runtime_error("function '%s' finished without returning a value.\\n",name);ast_runtime_error=1;return number_value(0);}return returned?result:number_value(0);
 }
-static BalAstNode *class_method(AstClass *klass,const char *name){for(BalAstNode*m=klass&&klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0)return m;}if(klass&&klass->parent[0]){int parent=class_index(klass->parent);if(parent>=0)return class_method(&ast_classes[parent],name);}return NULL;}
+static BalAstNode *class_method_from(int class_id,const char *name,int *owner){
+ while(class_id>=0){AstClass *klass=&ast_classes[class_id];
+  for(BalAstNode*m=klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0){if(owner)*owner=class_id;return m;}}
+  class_id=klass->parent[0]?class_index(klass->parent):-1;
+ }
+ return NULL;
+}
+static BalAstNode *class_method(AstClass *klass,const char *name){return class_method_from(klass?class_index(klass->name):-1,name,NULL);}
 static int class_initialize_fields(AstClass *klass,AstObject *object){if(klass->parent[0]){int parent=class_index(klass->parent);if(parent<0){bal_runtime_error("unknown parent class '%s'.\n",klass->parent);ast_runtime_error=1;return 0;}if(!class_initialize_fields(&ast_classes[parent],object))return 0;}for(BalAstNode *member=klass->body?klass->body->child:NULL;member;member=member->next)if(member->kind==BAL_N_LET){char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));AstValue initial=eval(child_at(member,1));if(ast_runtime_error||!object_property_set(object,property_name,initial))return 0;}return 1;}
 static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
@@ -235,7 +243,7 @@ static AstValue eval_call(BalAstNode *n) {
         object->id = ++ast_object_count;
         if(!class_initialize_fields(&ast_classes[class_id],object)){free(object->properties);free(object);return number_value(0);}
         BalAstNode *initializer=class_method(&ast_classes[class_id],"init");
-        if(initializer){(void)invoke_ast_callable(child_at(initializer,1),child_at(initializer,2),args,"constructor",object,0);if(ast_runtime_error){free(object->properties);free(object);return number_value(0);}}
+        if(initializer){(void)invoke_ast_callable(child_at(initializer,1),child_at(initializer,2),args,"constructor",object,class_index(ast_classes[class_id].name),0);if(ast_runtime_error){free(object->properties);free(object);return number_value(0);}}
         else if(args&&args->child){bal_runtime_error("class '%s' has no init() constructor but arguments were provided.\\n",name);ast_runtime_error=1;free(object->properties);free(object);return number_value(0);}
         AstValue result; memset(&result, 0, sizeof(result));
         result.is_object = 1; result.object = object;
@@ -500,7 +508,7 @@ static AstValue eval_call(BalAstNode *n) {
     int fi=-1;
     for(int i=0;i<ast_function_count;i++) if(strcmp(ast_functions[i].name,name)==0){fi=i;break;}
     if(fi<0){bal_runtime_error("unknown function '%s'.\n",name);ast_runtime_error=1;return number_value(0);}
-    return invoke_ast_callable(ast_functions[fi].params,ast_functions[fi].body,args,name,NULL,1);
+    return invoke_ast_callable(ast_functions[fi].params,ast_functions[fi].body,args,name,NULL,-1,1);
 }
 static AstValue eval(BalAstNode *n) {
     if(!n || ast_runtime_error) return number_value(0);
@@ -521,9 +529,9 @@ static AstValue eval(BalAstNode *n) {
         AstValue receiver=eval(child_at(n,0));char method_name[100];token_text(child_at(n,1)->token,method_name,sizeof(method_name));
         if(ast_runtime_error)return number_value(0);
         if(!receiver.is_object||!receiver.object){bal_runtime_error("method call requires an object receiver.\\n");ast_runtime_error=1;return number_value(0);}
-        int ci=class_index(receiver.object->class_name);BalAstNode *method=ci>=0?class_method(&ast_classes[ci],method_name):NULL;
+        int ci=receiver.is_super?ast_super_class_index:class_index(receiver.object->class_name);int method_owner=-1;BalAstNode *method=class_method_from(ci,method_name,&method_owner);
         if(!method){bal_runtime_error("class '%s' has no method '%s'.\\n",receiver.object->class_name,method_name);ast_runtime_error=1;return number_value(0);}
-        return invoke_ast_callable(child_at(method,1),child_at(method,2),child_at(n,2),method_name,receiver.object,0);
+        return invoke_ast_callable(child_at(method,1),child_at(method,2),child_at(n,2),method_name,receiver.object,method_owner,0);
     }
     if(n->kind==BAL_N_MEMBER){
         AstValue base=eval(child_at(n,0));char property[100];token_text(child_at(n,1)->token,property,sizeof(property));
@@ -540,7 +548,7 @@ static AstValue eval(BalAstNode *n) {
         }
         return base.array->items[(int)ix.number];
     }
-    if(n->kind==BAL_N_IDENTIFIER){char b[100];token_text(n->token,b,sizeof(b));int i=variable_index(b);if(i<0){bal_runtime_error("unknown variable '%s'.\n",b);ast_runtime_error=1;return number_value(0);}return ast_vars[i].value;}
+    if(n->kind==BAL_N_IDENTIFIER){char b[100];token_text(n->token,b,sizeof(b));if(strcmp(b,"super")==0){int ti=variable_index("this");if(ast_super_class_index<0||ti<0||!ast_vars[ti].value.is_object){bal_runtime_error("super is only available inside a class method with a parent class.\\n");ast_runtime_error=1;return number_value(0);}AstValue value=ast_vars[ti].value;value.is_super=1;return value;}int i=variable_index(b);if(i<0){bal_runtime_error("unknown variable '%s'.\n",b);ast_runtime_error=1;return number_value(0);}return ast_vars[i].value;}
     if(n->kind==BAL_N_CALL)return eval_call(n);
     if(n->kind==BAL_N_UNARY){AstValue v=eval(child_at(n,0));if(v.is_string){bal_runtime_error("unary operator requires a number.\n");ast_runtime_error=1;return number_value(0);}return number_value(n->token.type==BAL_T_MINUS?-v.number:v.number);}
     if(n->kind==BAL_N_BINARY){
@@ -712,7 +720,7 @@ static void execute(BalAstNode *n) {
 void bal_runtime_init(void) {
     memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));memset(ast_classes,0,sizeof(ast_classes));
     ast_var_count=ast_function_count=ast_class_count=ast_returning=ast_call_depth=ast_runtime_error=0;
-    ast_object_count=0;
+    ast_object_count=0;ast_super_class_index=-1;
     ast_breaking=ast_continuing=ast_loop_depth=0;
     ast_module_count=ast_import_depth=0;
     memset(ast_module_paths,0,sizeof(ast_module_paths));memset(ast_module_sources,0,sizeof(ast_module_sources));memset(ast_module_roots,0,sizeof(ast_module_roots));
