@@ -8,7 +8,7 @@ static int add_token(BalTokenList *l,BalTokenType t,const char *s,size_t n,int l
  l->items[l->count++]=(BalToken){t,s,n,ln,col};return 1;
 }
 const char *bal_token_name(BalTokenType t){
- static const char *n[]={"end of file","newline","identifier","number","string","let","show","if","else","while","for","in","function","return","+","-","*","/","=","==","!=",">",">=","<","<=","(",")","{","}",",","[","]","..","break","continue","try","catch","import","class"};
+ static const char *n[]={"end of file","newline","identifier","number","string","let","show","if","else","while","for","in","function","return","+","-","*","/","=","==","!=",">",">=","<","<=","(",")","{","}",",","[","]","..","break","continue","try","catch","import","class","."};
  return (size_t)t<sizeof(n)/sizeof(n[0])?n[t]:"unknown token";
 }
 static BalTokenType keyword(const char *s,size_t n){
@@ -30,7 +30,7 @@ int bal_lex(const char *src,BalTokenList *out,BalLexError *e){
   else if(*p=='"'||*p=='\''){char q=*p++;col++;int closed=0;while(*p){if(*p=='\\'&&p[1]){p+=2;col+=2;continue;}if(*p==q){p++;col++;closed=1;break;}if(*p=='\n')break;p++;col++;}if(!closed){if(e){e->line=ln;e->column=sc;strcpy(e->message,"unterminated string literal");}bal_tokens_free(out);return 0;}t=BAL_T_STRING;}
   else{switch(*p){
    case '+':t=BAL_T_PLUS;break;case '-':t=BAL_T_MINUS;break;case '*':t=BAL_T_STAR;break;case '/':t=BAL_T_SLASH;break;
-   case '(':t=BAL_T_LEFT_PAREN;break;case ')':t=BAL_T_RIGHT_PAREN;break;case '{':t=BAL_T_LEFT_BRACE;break;case '}':t=BAL_T_RIGHT_BRACE;break;case ',':t=BAL_T_COMMA;break;case '[':t=BAL_T_LEFT_BRACKET;break;case ']':t=BAL_T_RIGHT_BRACKET;break;
+   case '(':t=BAL_T_LEFT_PAREN;break;case ')':t=BAL_T_RIGHT_PAREN;break;case '{':t=BAL_T_LEFT_BRACE;break;case '}':t=BAL_T_RIGHT_BRACE;break;case ',':t=BAL_T_COMMA;break;case '.':t=BAL_T_DOT;break;case '[':t=BAL_T_LEFT_BRACKET;break;case ']':t=BAL_T_RIGHT_BRACKET;break;
    case '=':if(p[1]=='='){t=BAL_T_EQUAL;p++;col++;}else t=BAL_T_ASSIGN;break;
    case '!':if(p[1]=='='){t=BAL_T_NOT_EQUAL;p++;col++;}else goto invalid;break;
    case '>':if(p[1]=='='){t=BAL_T_GREATER_EQUAL;p++;col++;}else t=BAL_T_GREATER;break;
