@@ -102,7 +102,7 @@ static AstValue eval_call(BalAstNode *n) {
     char name[100]; token_text(name_node->token,name,sizeof(name));
     if(strcmp(name,"input")==0) {
         if(args&&args->child&&args->child->next) {
-            fprintf(stderr,"BAL Runtime Error: input() accepts zero or one prompt argument.\\n");
+            fprintf(stderr,"BAL Runtime Error: input() accepts zero or one prompt argument.\n");
             ast_runtime_error=1;
             return string_value("");
         }
@@ -110,7 +110,7 @@ static AstValue eval_call(BalAstNode *n) {
             AstValue prompt=eval(args->child);
             if(ast_runtime_error)return string_value("");
             if(prompt.is_array) {
-                fprintf(stderr,"BAL Runtime Error: input() prompt must be text or a number.\\n");
+                fprintf(stderr,"BAL Runtime Error: input() prompt must be text or a number.\n");
                 ast_runtime_error=1;
                 return string_value("");
             }
@@ -119,11 +119,11 @@ static AstValue eval_call(BalAstNode *n) {
         }
         char buffer[512];
         if(!fgets(buffer,sizeof(buffer),stdin)) {
-            fprintf(stderr,"BAL Runtime Error: input() could not read from standard input.\\n");
+            fprintf(stderr,"BAL Runtime Error: input() could not read from standard input.\n");
             ast_runtime_error=1;
             return string_value("");
         }
-        buffer[strcspn(buffer,"\r\n")]='\\0';
+        buffer[strcspn(buffer,"\r\n")]='\0';
         return string_value(buffer);
     }
     if(strcmp(name,"abs")==0) {
