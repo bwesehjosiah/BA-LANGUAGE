@@ -57,7 +57,22 @@ static BalAstNode *parse_statement(Parser*p){
  if(take(p,BAL_T_IF)){n=node(BAL_N_IF,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;separators(p);BalAstNode*b=parse_block(p);if(!b)goto bad;append(n,b);separators(p);if(take(p,BAL_T_ELSE)){separators(p);b=parse_block(p);if(!b)goto bad;append(n,b);}return n;}
  if(take(p,BAL_T_WHILE)){n=node(BAL_N_WHILE,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_FUNCTION)){n=node(BAL_N_FUNCTION,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected function name");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after function name");goto bad;}BalAstNode*params=node(BAL_N_PARAMETERS,tok);if(!params)goto bad;while(!is(p,BAL_T_RIGHT_PAREN)&&!p->failed){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parameter name");break;}append(params,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_COMMA))break;}if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after parameters");bal_ast_free(params);goto bad;}append(n,params);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
- if(is(p,BAL_T_IDENTIFIER)){BalToken name=*cur(p);p->pos++;if(!take(p,BAL_T_ASSIGN)){fail(p,"expected '=' after identifier");goto bad;}n=node(BAL_N_ASSIGN,name);a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
+ if(is(p,BAL_T_IDENTIFIER)){
+  BalToken name=*cur(p);p->pos++;
+  BalAstNode *target=node(BAL_N_IDENTIFIER,name);
+  if(!target)goto bad;
+  while(take(p,BAL_T_LEFT_BRACKET)){
+   BalAstNode *idx=node(BAL_N_INDEX,name);
+   BalAstNode *sub=parse_expr(p);
+   if(!sub||!take(p,BAL_T_RIGHT_BRACKET)){fail(p,"expected ']' after array index");bal_ast_free(target);bal_ast_free(idx);bal_ast_free(sub);goto bad;}
+   append(idx,target);append(idx,sub);target=idx;
+  }
+  if(!take(p,BAL_T_ASSIGN)){fail(p,"expected '=' after assignment target");bal_ast_free(target);goto bad;}
+  n=node(target->kind==BAL_N_IDENTIFIER?BAL_N_ASSIGN:BAL_N_INDEX_ASSIGN,name);
+  if(!n){bal_ast_free(target);goto bad;}
+  if(target->kind==BAL_N_IDENTIFIER){bal_ast_free(target);}else append(n,target);
+  a=parse_expr(p);if(!a)goto bad;append(n,a);return n;
+ }
  fail(p,"expected a statement");
 bad:bal_ast_free(n);bal_ast_free(a);return NULL;
 }
