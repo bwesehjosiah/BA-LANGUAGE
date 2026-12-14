@@ -98,6 +98,8 @@ static double bal_ceil(double x) {
     return (double)(x>(double)whole?whole+1:whole);
 }
 static AstValue eval_call(BalAstNode *n) {
+    BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
+    char name[100]; token_text(name_node->token,name,sizeof(name));
     if(strcmp(name,"input")==0) {
         if(args&&args->child&&args->child->next) {
             fprintf(stderr,"BAL Runtime Error: input() accepts zero or one prompt argument.\\n");
@@ -121,11 +123,9 @@ static AstValue eval_call(BalAstNode *n) {
             ast_runtime_error=1;
             return string_value("");
         }
-        buffer[strcspn(buffer,"\\r\\n")]='\\0';
+        buffer[strcspn(buffer,"\r\n")]='\\0';
         return string_value(buffer);
     }
-    BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
-    char name[100]; token_text(name_node->token,name,sizeof(name));
     if(strcmp(name,"abs")==0) {
         AstValue v[1]; if(!builtin_number_args(args,1,name,v))return number_value(0);
         return number_value(v[0].number<0?-v[0].number:v[0].number);
