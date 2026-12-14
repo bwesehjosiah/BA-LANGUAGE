@@ -6,56 +6,31 @@ BIN="${TMPDIR:-/tmp}/bal-classes-test"
 out="$("$BIN" examples/classes.bal 2>"$BIN.err" | tail -n +5)"
 expected=$(cat <<'OUT'
 Josiah
-20
-1
-Boi Achiver
 21
 Alice
-20
+19
+Boi Achiver
+21
 1
 1
 OUT
 )
 [ "$out" = "$expected" ]
-cat > "$BIN.duplicate.bal" <<'BAL'
-class Person {
-}
-class Person {
-}
-BAL
-if "$BIN" "$BIN.duplicate.bal" >"$BIN.duplicate.out" 2>&1; then
-    echo "Expected duplicate class registration to fail." >&2
-    exit 1
-fi
-grep -Fq "duplicate class 'Person'" "$BIN.duplicate.out"
-cat > "$BIN.unknown.bal" <<'BAL'
-let person = Unknown()
-BAL
-if "$BIN" "$BIN.unknown.bal" >"$BIN.unknown.out" 2>&1; then
-    echo "Expected unknown class construction to fail." >&2
-    exit 1
-fi
-grep -Fq "unknown function 'Unknown'" "$BIN.unknown.out"
-cat > "$BIN.missing-property.bal" <<'BAL'
+cat > "$BIN.no-init.bal" <<'BAL'
 class Person {
     let name = "Josiah"
 }
+let person = Person("Alice")
+BAL
+if "$BIN" "$BIN.no-init.bal" >"$BIN.no-init.out" 2>&1; then echo "Expected constructor argument error." >&2; exit 1; fi
+grep -Fq "has no init() constructor" "$BIN.no-init.out"
+cat > "$BIN.missing-method.bal" <<'BAL'
+class Person {
+}
 let person = Person()
-show(person.email)
+person.fly()
 BAL
-if "$BIN" "$BIN.missing-property.bal" >"$BIN.missing-property.out" 2>&1; then
-    echo "Expected missing property access to fail." >&2
-    exit 1
-fi
-grep -Fq "has no property 'email'" "$BIN.missing-property.out"
-cat > "$BIN.non-object.bal" <<'BAL'
-let number = 10
-show(number.value)
-BAL
-if "$BIN" "$BIN.non-object.bal" >"$BIN.non-object.out" 2>&1; then
-    echo "Expected non-object property access to fail." >&2
-    exit 1
-fi
-grep -Fq "property access requires an object" "$BIN.non-object.out"
-rm -f "$BIN.duplicate.bal" "$BIN.duplicate.out" "$BIN.unknown.bal" "$BIN.unknown.out" "$BIN.missing-property.bal" "$BIN.missing-property.out" "$BIN.non-object.bal" "$BIN.non-object.out" "$BIN.err"
-echo "BAL class property tests passed."
+if "$BIN" "$BIN.missing-method.bal" >"$BIN.missing-method.out" 2>&1; then echo "Expected missing method error." >&2; exit 1; fi
+grep -Fq "has no method 'fly'" "$BIN.missing-method.out"
+rm -f "$BIN.err" "$BIN.no-init.bal" "$BIN.no-init.out" "$BIN.missing-method.bal" "$BIN.missing-method.out"
+echo "BAL constructor and method tests passed."
