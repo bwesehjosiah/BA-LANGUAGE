@@ -16,5 +16,5 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y build-essential
       - name: Run BAL lexer tests
         run: sh tests/test_lexer.sh
-      - name: Run BAL function tests
+      - name: Run BAL parser tests\n        run: sh tests/test_parser.sh\n      - name: Run BAL function tests
         run: sh tests/test_functions.sh
