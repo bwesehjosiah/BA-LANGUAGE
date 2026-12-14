@@ -18,11 +18,15 @@ typedef struct { char key[100]; AstValue value; } AstMapEntry;
 struct AstMap { AstMapEntry *items; int count; };
 typedef struct { char name[100]; AstValue value; } AstVariable;
 typedef struct { char name[100]; BalAstNode *params; BalAstNode *body; } AstFunction;
+typedef struct { char name[100]; BalAstNode *body; } AstClass;
 
 static AstVariable ast_vars[AST_MAX_VARS];
 static int ast_var_count;
 static AstFunction ast_functions[AST_MAX_FUNCTIONS];
 static int ast_function_count;
+#define AST_MAX_CLASSES 128
+static AstClass ast_classes[AST_MAX_CLASSES];
+static int ast_class_count;
 static int ast_returning;
 static AstValue ast_return_value;
 static int ast_call_depth;
@@ -44,6 +48,7 @@ static BalAstNode *ast_module_roots[AST_MAX_MODULES];
 static int ast_module_count;
 static int ast_import_depth;
 static int bal_register_ast_functions(BalAstNode *root);
+static int bal_register_ast_classes(BalAstNode *root);
 static int load_module(const char *path);
 
 static BalAstNode *child_at(BalAstNode *n, int index) {
@@ -505,6 +510,29 @@ static int bal_register_ast_functions(BalAstNode *root) {
     }
     return 1;
 }
+static int bal_register_ast_classes(BalAstNode *root) {
+    for (BalAstNode *n = root ? root->child : NULL; n; n = n->next) {
+        if (n->kind != BAL_N_CLASS) continue;
+        BalAstNode *name_node = child_at(n, 0);
+        BalAstNode *body = child_at(n, 1);
+        char name[100];
+        token_text(name_node->token, name, sizeof(name));
+        for (int i = 0; i < ast_class_count; i++) {
+            if (strcmp(ast_classes[i].name, name) == 0) {
+                bal_runtime_error("duplicate class '%s'.\\n", name);
+                return 0;
+            }
+        }
+        if (ast_class_count >= AST_MAX_CLASSES) {
+            bal_runtime_error("class limit exceeded.\\n");
+            return 0;
+        }
+        snprintf(ast_classes[ast_class_count].name, sizeof(ast_classes[ast_class_count].name), "%s", name);
+        ast_classes[ast_class_count].body = body;
+        ast_class_count++;
+    }
+    return 1;
+}
 static int load_module(const char *path) {
     if(!path||!*path){bal_runtime_error("import path cannot be empty.\n");return 0;}
     for(int i=0;i<ast_module_count;i++) if(strcmp(ast_module_paths[i],path)==0) return 1;
@@ -520,7 +548,7 @@ static int load_module(const char *path) {
     bal_tokens_free(&tokens); int slot=ast_module_count++;
     ast_module_paths[slot]=malloc(strlen(path)+1); if(!ast_module_paths[slot]){ast_module_count--;bal_ast_free(root);free(source);bal_runtime_error("out of memory storing module path.\n");return 0;}
     strcpy(ast_module_paths[slot],path); ast_module_sources[slot]=source; ast_module_roots[slot]=root;
-    ast_import_depth++; int ok=bal_register_ast_functions(root); if(ok)execute(root); ast_import_depth--;
+    ast_import_depth++; int ok=bal_register_ast_classes(root); if(ok)ok=bal_register_ast_functions(root); if(ok)execute(root); ast_import_depth--;
     return ok&&!ast_runtime_error;
 }
 static void execute(BalAstNode *n) {
@@ -604,8 +632,8 @@ static void execute(BalAstNode *n) {
     bal_runtime_error("unsupported statement node.\n");ast_runtime_error=1;
 }
 void bal_runtime_init(void) {
-    memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));
-    ast_var_count=ast_function_count=ast_returning=ast_call_depth=ast_runtime_error=0;
+    memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));memset(ast_classes,0,sizeof(ast_classes));
+    ast_var_count=ast_function_count=ast_class_count=ast_returning=ast_call_depth=ast_runtime_error=0;
     ast_breaking=ast_continuing=ast_loop_depth=0;
     ast_module_count=ast_import_depth=0;
     memset(ast_module_paths,0,sizeof(ast_module_paths));memset(ast_module_sources,0,sizeof(ast_module_sources));memset(ast_module_roots,0,sizeof(ast_module_roots));
@@ -614,6 +642,7 @@ void bal_runtime_init(void) {
 }
 int bal_execute_ast_session(BalAstNode *root) {
     ast_runtime_error=0; ast_returning=0; ast_error_message[0]='\0';
+    if(!bal_register_ast_classes(root))return 0;
     if(!bal_register_ast_functions(root))return 0;
     execute(root);
     return !ast_runtime_error;
