@@ -22,7 +22,7 @@ typedef struct { char key[100]; AstValue value; } AstMapEntry;
 struct AstMap { AstMapEntry *items; int count; };
 typedef struct { char name[100]; AstValue value; } AstVariable;
 typedef struct { char name[100]; BalAstNode *params; BalAstNode *body; } AstFunction;
-typedef struct { char name[100]; char parent[100]; BalAstNode *body; } AstClass;
+typedef struct { char name[100]; char parent[100]; BalAstNode *body; AstProperty static_properties[128]; int static_property_count; } AstClass;
 
 static AstVariable ast_vars[AST_MAX_VARS];
 static int ast_var_count;
@@ -222,8 +222,11 @@ static BalAstNode *class_method_from(int class_id,const char *name,int *owner){
  }
  return NULL;
 }
+static int static_property_index(AstClass *klass,const char *name){if(!klass)return -1;for(int i=0;i<klass->static_property_count;i++)if(strcmp(klass->static_properties[i].name,name)==0)return i;return -1;}
+static int static_property_owner(int class_id,const char *name,int *owner){while(class_id>=0){int pi=static_property_index(&ast_classes[class_id],name);if(pi>=0){if(owner)*owner=class_id;return pi;}class_id=ast_classes[class_id].parent[0]?class_index(ast_classes[class_id].parent):-1;}return -1;}
+static BalAstNode *class_static_method_from(int class_id,const char *name,int *owner){while(class_id>=0){AstClass *klass=&ast_classes[class_id];for(BalAstNode*m=klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION&&m->is_static){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0){if(owner)*owner=class_id;return m;}}class_id=klass->parent[0]?class_index(klass->parent):-1;}return NULL;}
 static BalAstNode *class_method(AstClass *klass,const char *name){return class_method_from(klass?class_index(klass->name):-1,name,NULL);}
-static int class_initialize_fields(AstClass *klass,AstObject *object){int owner=class_index(klass->name);if(klass->parent[0]){int parent=class_index(klass->parent);if(parent<0){bal_runtime_error("unknown parent class '%s'.\\n",klass->parent);ast_runtime_error=1;return 0;}if(!class_initialize_fields(&ast_classes[parent],object))return 0;}for(BalAstNode *member=klass->body?klass->body->child:NULL;member;member=member->next)if(member->kind==BAL_N_LET){char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));AstValue initial=eval(child_at(member,1));if(ast_runtime_error||!object_property_set(object,property_name,initial))return 0;int pi=object_property_index(object,property_name);if(pi>=0){object->properties[pi].is_private=member->visibility==1;object->properties[pi].owner_class=owner;}}return 1;}
+static int class_initialize_fields(AstClass *klass,AstObject *object){int owner=class_index(klass->name);if(klass->parent[0]){int parent=class_index(klass->parent);if(parent<0){bal_runtime_error("unknown parent class '%s'.\\n",klass->parent);ast_runtime_error=1;return 0;}if(!class_initialize_fields(&ast_classes[parent],object))return 0;}for(BalAstNode *member=klass->body?klass->body->child:NULL;member;member=member->next)if(member->kind==BAL_N_LET&&!member->is_static){char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));AstValue initial=eval(child_at(member,1));if(ast_runtime_error||!object_property_set(object,property_name,initial))return 0;int pi=object_property_index(object,property_name);if(pi>=0){object->properties[pi].is_private=member->visibility==1;object->properties[pi].owner_class=owner;}}return 1;}
 static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
@@ -527,20 +530,24 @@ static AstValue eval(BalAstNode *n) {
         snprintf(v.text,sizeof(v.text),"<array:%d>",v.array->count); return v;
     }
     if(n->kind==BAL_N_METHOD_CALL){
-        AstValue receiver=eval(child_at(n,0));char method_name[100];token_text(child_at(n,1)->token,method_name,sizeof(method_name));
+        BalAstNode *receiver_node=child_at(n,0);char method_name[100];token_text(child_at(n,1)->token,method_name,sizeof(method_name));
+        if(receiver_node&&receiver_node->kind==BAL_N_IDENTIFIER){char class_name[100];token_text(receiver_node->token,class_name,sizeof(class_name));int ci=class_index(class_name);if(ci>=0){int owner=-1;BalAstNode *method=class_static_method_from(ci,method_name,&owner);if(!method){bal_runtime_error("class '%s' has no static method '%s'.\\n",class_name,method_name);ast_runtime_error=1;return number_value(0);}if(method->visibility==1&&ast_current_class_index!=owner){bal_runtime_error("private static method access denied.\\n");ast_runtime_error=1;return number_value(0);}return invoke_ast_callable(child_at(method,1),child_at(method,2),child_at(n,2),method_name,NULL,owner,0);}}
+        AstValue receiver=eval(receiver_node);
         if(ast_runtime_error)return number_value(0);
-        if(!receiver.is_object||!receiver.object){bal_runtime_error("method call requires an object receiver.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!receiver.is_object||!receiver.object){bal_runtime_error("method call requires an object receiver or class static method.\\n");ast_runtime_error=1;return number_value(0);}
         int ci=receiver.is_super?ast_super_class_index:class_index(receiver.object->class_name);int method_owner=-1;BalAstNode *method=class_method_from(ci,method_name,&method_owner);
-        if(!method){bal_runtime_error("class '%s' has no method '%s'.\\n",receiver.object->class_name,method_name);ast_runtime_error=1;return number_value(0);}
+        if(!method||method->is_static){bal_runtime_error("class '%s' has no instance method '%s'.\\n",receiver.object->class_name,method_name);ast_runtime_error=1;return number_value(0);}
         if(method->visibility==1&&ast_current_class_index!=method_owner){bal_runtime_error("private method access denied.\\n");ast_runtime_error=1;return number_value(0);}
         return invoke_ast_callable(child_at(method,1),child_at(method,2),child_at(n,2),method_name,receiver.object,method_owner,0);
     }
-    if(n->kind==BAL_N_MEMBER){
-        AstValue base=eval(child_at(n,0));char property[100];token_text(child_at(n,1)->token,property,sizeof(property));
+if(n->kind==BAL_N_MEMBER){
+        BalAstNode *base_node=child_at(n,0);char property[100];token_text(child_at(n,1)->token,property,sizeof(property));
+        if(base_node&&base_node->kind==BAL_N_IDENTIFIER){char class_name[100];token_text(base_node->token,class_name,sizeof(class_name));int ci=class_index(class_name);if(ci>=0){int owner=-1;int index=static_property_owner(ci,property,&owner);if(index<0){bal_runtime_error("class '%s' has no static property '%s'.\\n",class_name,property);ast_runtime_error=1;return number_value(0);}AstProperty *field=&ast_classes[owner].static_properties[index];if(field->is_private&&ast_current_class_index!=field->owner_class){bal_runtime_error("private static property access denied.\\n");ast_runtime_error=1;return number_value(0);}return field->value;}}
+        AstValue base=eval(base_node);
         if(ast_runtime_error)return number_value(0);
-        if(!base.is_object||!base.object){bal_runtime_error("property access requires an object.\n");ast_runtime_error=1;return number_value(0);}
+        if(!base.is_object||!base.object){bal_runtime_error("property access requires an object or class static property.\\n");ast_runtime_error=1;return number_value(0);}
         int index=object_property_index(base.object,property);
-        if(index<0){bal_runtime_error("object '%s' has no property '%s'.\n",base.object->class_name,property);ast_runtime_error=1;return number_value(0);}
+        if(index<0){bal_runtime_error("object '%s' has no property '%s'.\\n",base.object->class_name,property);ast_runtime_error=1;return number_value(0);}
         AstProperty *field=&base.object->properties[index];if(field->is_private&&ast_current_class_index!=field->owner_class){bal_runtime_error("private property access denied.\\n");ast_runtime_error=1;return number_value(0);}
         return base.object->properties[index].value;
     }
@@ -575,7 +582,7 @@ static AstValue eval(BalAstNode *n) {
 }
 static int bal_register_ast_functions(BalAstNode *root) {
     for(BalAstNode*n=root?root->child:NULL;n;n=n->next) if(n->kind==BAL_N_FUNCTION) {
-        if(n->visibility==1){bal_runtime_error("private functions are only valid inside classes.\\n");return 0;}
+        if(n->visibility==1||n->is_static){bal_runtime_error("private/static functions are only valid inside classes.\\n");return 0;}
         if(ast_function_count>=AST_MAX_FUNCTIONS){bal_runtime_error("function limit exceeded.\n");return 0;}
         BalAstNode *name=child_at(n,0),*params=child_at(n,1),*body=child_at(n,2);char b[100];token_text(name->token,b,sizeof(b));
         for(int i=0;i<ast_function_count;i++) if(strcmp(ast_functions[i].name,b)==0){bal_runtime_error("duplicate function '%s'.\n",b);return 0;}
@@ -611,9 +618,18 @@ static int bal_register_ast_classes(BalAstNode *root) {
         }
         snprintf(ast_classes[ast_class_count].name, sizeof(ast_classes[ast_class_count].name), "%s", name);
         snprintf(ast_classes[ast_class_count].parent, sizeof(ast_classes[ast_class_count].parent), "%s", parent);
-        for(BalAstNode *member=body?body->child:NULL;member;member=member->next)if(member->visibility&&(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION)){bal_runtime_error("visibility modifier only applies to class fields and methods.\\n");return 0;}
+        for(BalAstNode *member=body?body->child:NULL;member;member=member->next)if((member->visibility||member->is_static)&&(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION)){bal_runtime_error("visibility modifier only applies to class fields and methods.\\n");return 0;}
         ast_classes[ast_class_count].body = body;
-        ast_class_count++;
+        int registered_class=ast_class_count++;
+        for(BalAstNode *member=body?body->child:NULL;member;member=member->next){
+            if(member->is_static&&member->kind==BAL_N_LET){
+                char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));
+                AstValue initial=eval(child_at(member,1));if(ast_runtime_error)return 0;
+                AstClass *klass=&ast_classes[registered_class];int pi=static_property_index(klass,property_name);
+                if(pi<0){if(klass->static_property_count>=128){bal_runtime_error("static property limit exceeded.\\n");return 0;}pi=klass->static_property_count++;memset(&klass->static_properties[pi],0,sizeof(AstProperty));snprintf(klass->static_properties[pi].name,sizeof(AstProperty.name),"%s",property_name);}
+                klass->static_properties[pi].value=initial;klass->static_properties[pi].is_private=member->visibility==1;klass->static_properties[pi].owner_class=registered_class;
+            }
+        }
     }
     return 1;
 }
@@ -655,7 +671,7 @@ static void execute(BalAstNode *n) {
     }
     if(n->kind==BAL_N_EXPRESSION){(void)eval(child_at(n,0));return;}
     if(n->kind==BAL_N_LET){
-        if(n->visibility==1){bal_runtime_error("private fields are only valid inside classes.\\n");ast_runtime_error=1;return;}
+        if(n->visibility==1||n->is_static){bal_runtime_error("private/static fields are only valid inside classes.\\n");ast_runtime_error=1;return;}
         BalAstNode *name_node=child_at(n,0),*value_node=child_at(n,1);
         char name[100]; token_text(name_node->token,name,sizeof(name));
         variable_set(name,eval(value_node)); return;
@@ -666,10 +682,11 @@ static void execute(BalAstNode *n) {
         AstValue value=eval(child_at(n,0));if(!ast_runtime_error)variable_set(name,value);return;
     }
     if(n->kind==BAL_N_MEMBER_ASSIGN){
-        BalAstNode *target=child_at(n,0);AstValue base=eval(child_at(target,0));
-        char property[100];token_text(child_at(target,1)->token,property,sizeof(property));
+        BalAstNode *target=child_at(n,0),*base_node=child_at(target,0);char property[100];token_text(child_at(target,1)->token,property,sizeof(property));
+        if(base_node&&base_node->kind==BAL_N_IDENTIFIER){char class_name[100];token_text(base_node->token,class_name,sizeof(class_name));int ci=class_index(class_name);if(ci>=0){int owner=-1;int index=static_property_owner(ci,property,&owner);if(index<0){bal_runtime_error("class '%s' has no static property '%s'.\\n",class_name,property);ast_runtime_error=1;return;}AstProperty *field=&ast_classes[owner].static_properties[index];if(field->is_private&&ast_current_class_index!=field->owner_class){bal_runtime_error("private static property write denied.\\n");ast_runtime_error=1;return;}AstValue value=eval(child_at(n,1));if(!ast_runtime_error)field->value=value;return;}}
+        AstValue base=eval(base_node);
         if(ast_runtime_error)return;
-        if(!base.is_object||!base.object){bal_runtime_error("property assignment requires an object.\n");ast_runtime_error=1;return;}
+        if(!base.is_object||!base.object){bal_runtime_error("property assignment requires an object or class static property.\\n");ast_runtime_error=1;return;}
         int pi=object_property_index(base.object,property);if(pi>=0&&base.object->properties[pi].is_private&&ast_current_class_index!=base.object->properties[pi].owner_class){bal_runtime_error("private property write denied.\\n");ast_runtime_error=1;return;}
         AstValue value=eval(child_at(n,1));if(!ast_runtime_error)object_property_set(base.object,property,value);return;
     }
