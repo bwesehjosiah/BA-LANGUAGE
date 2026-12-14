@@ -110,3 +110,21 @@ show(length(user))
 - `length(map)` returns the number of entries.
 
 Keys are strings, and each map currently supports up to 256 entries.
+
+
+## Object-oriented programming (v1.6 foundation)
+
+The lexer and parser now recognize `class` declarations containing field declarations and method declarations:
+
+```bal
+class Person {
+    let name = "Josiah"
+    let age = 20
+
+    function greet() {
+        show("Hello from a BAL class method!")
+    }
+}
+```
+
+This first foundation stage validates class declaration syntax. Object instantiation, per-instance properties, constructors, and method dispatch are still under development and are not yet supported.
