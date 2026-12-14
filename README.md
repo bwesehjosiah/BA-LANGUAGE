@@ -127,4 +127,4 @@ class Person {
 }
 ```
 
-The runtime now registers class definitions before executing a program and rejects duplicate class names. Object instantiation, per-instance properties, constructors, and method dispatch are the next implementation stages.
+The runtime registers class definitions before executing a program and rejects duplicate class names. Native objects can now be created with `Person()`. Each instance receives a distinct identity, and `is_object(value)` checks whether a value is an object. Constructor arguments, per-instance properties, and method dispatch are the next implementation stages.
