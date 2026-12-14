@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <ctype.h>
 
 #define AST_MAX_VARS 256
 #define AST_MAX_FUNCTIONS 128
@@ -124,6 +126,58 @@ static AstValue eval_call(BalAstNode *n) {
             return string_value("");
         }
         buffer[strcspn(buffer,"\r\n")]='\0';
+        return string_value(buffer);
+    }
+    if(strcmp(name,"to_number")==0) {
+        if(!args||!args->child||args->child->next) {
+            fprintf(stderr,"BAL Runtime Error: to_number() expects exactly one argument.\\n");
+            ast_runtime_error=1;
+            return number_value(0);
+        }
+        AstValue value=eval(args->child);
+        if(ast_runtime_error)return number_value(0);
+        if(!value.is_string) {
+            if(value.is_array) {
+                fprintf(stderr,"BAL Runtime Error: to_number() requires a number or numeric string.\\n");
+                ast_runtime_error=1;
+                return number_value(0);
+            }
+            return value;
+        }
+        char *start=value.text;
+        while(isspace((unsigned char)*start))start++;
+        if(*start=='\\0') {
+            fprintf(stderr,"BAL Runtime Error: to_number() received an empty string.\\n");
+            ast_runtime_error=1;
+            return number_value(0);
+        }
+        errno=0;
+        char *end=NULL;
+        double number=strtod(start,&end);
+        while(end&&isspace((unsigned char)*end))end++;
+        if(end==start||!end||*end!='\\0'||errno==ERANGE||number!=number||number>1.7976931348623157e308||number< -1.7976931348623157e308) {
+            fprintf(stderr,"BAL Runtime Error: to_number() received invalid numeric text.\\n");
+            ast_runtime_error=1;
+            return number_value(0);
+        }
+        return number_value(number);
+    }
+    if(strcmp(name,"to_string")==0) {
+        if(!args||!args->child||args->child->next) {
+            fprintf(stderr,"BAL Runtime Error: to_string() expects exactly one argument.\\n");
+            ast_runtime_error=1;
+            return string_value("");
+        }
+        AstValue value=eval(args->child);
+        if(ast_runtime_error)return string_value("");
+        if(value.is_array) {
+            fprintf(stderr,"BAL Runtime Error: to_string() does not yet support arrays.\\n");
+            ast_runtime_error=1;
+            return string_value("");
+        }
+        if(value.is_string)return value;
+        char buffer[512];
+        snprintf(buffer,sizeof(buffer),"%g",value.number);
         return string_value(buffer);
     }
     if(strcmp(name,"abs")==0) {
