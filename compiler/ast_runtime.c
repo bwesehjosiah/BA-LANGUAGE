@@ -12,9 +12,10 @@
 
 typedef struct AstValue AstValue;
 typedef struct { AstValue *items; int count; } AstArray;
-typedef struct { char key[100]; AstValue value; } AstMapEntry;
-typedef struct { AstMapEntry *items; int count; } AstMap;
+typedef struct AstMap AstMap;
 struct AstValue { char name[100]; char text[512]; int is_string; int is_array; int is_map; double number; AstArray *array; AstMap *map; };
+typedef struct { char key[100]; AstValue value; } AstMapEntry;
+struct AstMap { AstMapEntry *items; int count; };
 typedef struct { char name[100]; AstValue value; } AstVariable;
 typedef struct { char name[100]; BalAstNode *params; BalAstNode *body; } AstFunction;
 
