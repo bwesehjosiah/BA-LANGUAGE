@@ -35,7 +35,7 @@ This is an early foundation, not yet a complete general-purpose language. Featur
 
 ### 1. Core language semantics
 - **Implemented (early):** user-defined functions, up to 10 numeric parameters, numeric return values, nested calls in expressions, and function-local variable restoration
-- Consistent expression parsing, including precedence and grouping
+- **Implemented (early):** lexical tokenization for identifiers, keywords, numbers, strings, operators, punctuation, comments, and source locations\n- A proper syntax parser and AST, including expression precedence and grouping
 - Boolean values and logical operators
 - Clear syntax and runtime diagnostics with line and column information
 - Predictable variable and scope rules
