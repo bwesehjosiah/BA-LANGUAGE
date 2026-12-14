@@ -24,5 +24,7 @@ jobs:
         run: sh tests/test_arrays.sh
       - name: Test mutable arrays
         run: sh tests/test_mutable_arrays.sh
+      - name: Test for loops
+        run: sh tests/test_for_loop.sh
       - name: Test REPL
         run: sh tests/test_repl.sh
