@@ -64,6 +64,24 @@ static AstValue eval_call(BalAstNode *n) {
         if(v.is_string)return number_value((double)strlen(v.text));
         fprintf(stderr,"BAL Runtime Error: length() requires an array or string.\\n");ast_runtime_error=1;return number_value(0);
     }
+    if(strcmp(name,"push")==0){
+        if(!args||!args->child||!args->child->next||args->child->next->next){fprintf(stderr,"BAL Runtime Error: push() expects an array and one value.\\n");ast_runtime_error=1;return number_value(0);}
+        AstValue arr=eval(args->child), item=eval(args->child->next);
+        if(ast_runtime_error)return number_value(0);
+        if(!arr.is_array||!arr.array){fprintf(stderr,"BAL Runtime Error: push() requires an array as its first argument.\\n");ast_runtime_error=1;return number_value(0);}
+        AstValue *items=realloc(arr.array->items,(size_t)(arr.array->count+1)*sizeof(AstValue));
+        if(!items){fprintf(stderr,"BAL Runtime Error: out of memory growing array.\\n");ast_runtime_error=1;return number_value(0);}
+        arr.array->items=items;arr.array->items[arr.array->count++]=item;
+        snprintf(arr.text,sizeof(arr.text),"<array:%d>",arr.array->count);
+        return number_value(arr.array->count);
+    }
+    if(strcmp(name,"pop")==0){
+        if(!args||!args->child||args->child->next){fprintf(stderr,"BAL Runtime Error: pop() expects exactly one array.\\n");ast_runtime_error=1;return number_value(0);}
+        AstValue arr=eval(args->child);
+        if(ast_runtime_error)return number_value(0);
+        if(!arr.is_array||!arr.array||arr.array->count==0){fprintf(stderr,"BAL Runtime Error: pop() requires a non-empty array.\\n");ast_runtime_error=1;return number_value(0);}
+        return arr.array->items[--arr.array->count];
+    }
     int fi=-1;
     for(int i=0;i<ast_function_count;i++) if(strcmp(ast_functions[i].name,name)==0){fi=i;break;}
     if(fi<0){fprintf(stderr,"BAL Runtime Error: unknown function '%s'.\n",name);ast_runtime_error=1;return number_value(0);}
@@ -148,7 +166,17 @@ static void execute(BalAstNode *n) {
     if(n->kind==BAL_N_ASSIGN){
         char name[100]; token_text(n->token,name,sizeof(name));
         if(variable_index(name)<0){fprintf(stderr,"BAL Runtime Error: cannot assign to unknown variable '%s'.\\n",name);ast_runtime_error=1;return;}
-        variable_set(name,eval(child_at(n,0))); return;
+        AstValue value=eval(child_at(n,0));if(!ast_runtime_error)variable_set(name,value);return;
+    }
+    if(n->kind==BAL_N_INDEX_ASSIGN){
+        BalAstNode *target=child_at(n,0),*value_node=child_at(n,1);
+        if(!target||target->kind!=BAL_N_INDEX){fprintf(stderr,"BAL Runtime Error: invalid array assignment target.\\n");ast_runtime_error=1;return;}
+        AstValue base=eval(child_at(target,0)),ix=eval(child_at(target,1));
+        if(ast_runtime_error)return;
+        if(!base.is_array||!base.array||ix.is_string||ix.number<0||(int)ix.number!=ix.number||(int)ix.number>=base.array->count){
+            fprintf(stderr,"BAL Runtime Error: array assignment index is out of range or invalid.\\n");ast_runtime_error=1;return;
+        }
+        AstValue value=eval(value_node);if(!ast_runtime_error)base.array->items[(int)ix.number]=value;return;
     }
     if(n->kind==BAL_N_SHOW){AstValue v=eval(child_at(n,0));if(!ast_runtime_error){if(v.is_array&&v.array){printf("[");for(int i=0;i<v.array->count;i++){if(i)printf(", ");printf("%s",v.array->items[i].text);}printf("]\n");}else printf("%s\n",v.text);}return;}
     if(n->kind==BAL_N_RETURN){if(ast_call_depth==0){fprintf(stderr,"BAL Runtime Error: return is only valid inside a function.\n");ast_runtime_error=1;return;}ast_return_value=eval(child_at(n,0));if(!ast_runtime_error)ast_returning=1;return;}
