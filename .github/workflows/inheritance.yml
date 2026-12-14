@@ -14,5 +14,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Set up C compiler
         run: sudo apt-get update && sudo apt-get install -y build-essential
+      - name: Run BAL class and access modifier tests
+        run: sh tests/test_classes.sh
       - name: Run BAL inheritance tests
         run: sh tests/test_inheritance.sh
