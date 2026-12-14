@@ -1,0 +1,26 @@
+name: BA LANGUAGE Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Build and test lexer
+        run: sh tests/test_lexer.sh
+      - name: Test parser
+        run: sh tests/test_parser.sh
+      - name: Test functions
+        run: sh tests/test_functions.sh
+      - name: Test AST runtime
+        run: sh tests/test_ast_runtime.sh
+      - name: Test arrays and indexing
+        run: sh tests/test_arrays.sh
+      - name: Test REPL
+        run: sh tests/test_repl.sh
