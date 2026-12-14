@@ -22,5 +22,7 @@ jobs:
         run: sh tests/test_ast_runtime.sh
       - name: Test arrays and indexing
         run: sh tests/test_arrays.sh
+      - name: Test mutable arrays
+        run: sh tests/test_mutable_arrays.sh
       - name: Test REPL
         run: sh tests/test_repl.sh
