@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
-CC="\${CC:-cc}"
-TMP="\${TMPDIR:-/tmp}/bal-repl-test"
+CC="${CC:-cc}"
+TMP="${TMPDIR:-/tmp}/bal-repl-test"
 "$CC" -std=c11 -Wall -Wextra compiler/main.c -o "$TMP"
 
 out="$(
