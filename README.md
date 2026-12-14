@@ -127,4 +127,4 @@ class Person {
 }
 ```
 
-This first foundation stage validates class declaration syntax. Object instantiation, per-instance properties, constructors, and method dispatch are still under development and are not yet supported.
+The runtime now registers class definitions before executing a program and rejects duplicate class names. Object instantiation, per-instance properties, constructors, and method dispatch are the next implementation stages.
