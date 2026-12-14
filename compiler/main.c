@@ -190,7 +190,8 @@ double primary(void) {
 
             if (math_error) return 0;
             int fn = find_function(name);
-            if (fn < 0 || argument_count != functions[fn].param_count) {
+            if (fn < 0 || argument_count != functions[fn].param_count ||
+                return_depth >= 64) {
                 math_error = 1;
                 return 0;
             }
@@ -531,6 +532,11 @@ void execute_range(char lines[][LINE_SIZE], int start, int end) {
             if (result)
                 execute_range(lines, i + 1, block_end);
 
+            if (return_active) {
+                i = block_end;
+                continue;
+            }
+
             int next = block_end + 1;
 
             while (next < end && *trim(lines[next]) == '\0')
@@ -582,7 +588,7 @@ void execute_range(char lines[][LINE_SIZE], int start, int end) {
 
             int safety = 0;
 
-            while (evaluate_condition(condition)) {
+            while (!return_active && evaluate_condition(condition)) {
                 if (++safety > 100000) {
                     printf("BAL Error: Loop limit exceeded.\n");
                     break;
