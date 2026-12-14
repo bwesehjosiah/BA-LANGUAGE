@@ -191,7 +191,7 @@ double primary(void) {
             if (math_error) return 0;
             int fn = find_function(name);
             if (fn < 0 || argument_count != functions[fn].param_count ||
-                return_depth >= 64) {
+                return_depth >= 16) {
                 math_error = 1;
                 return 0;
             }
@@ -221,6 +221,9 @@ double primary(void) {
 
             execute_range(active_lines, functions[fn].body_start,
                           functions[fn].body_end);
+            /* Function execution uses the same parser state; restore the
+               caller's expression cursor before continuing its expression. */
+            expr = saved_expr;
 
             double result = return_value;
             int did_return = return_active;
