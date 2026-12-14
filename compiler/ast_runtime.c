@@ -209,7 +209,7 @@ static AstValue invoke_ast_callable(BalAstNode *params,BalAstNode *body,BalAstNo
  AstVariable saved[AST_MAX_VARS];int saved_count=ast_var_count;memcpy(saved,ast_vars,sizeof(ast_vars));
  int was_returning=ast_returning;AstValue previous_return=ast_return_value;int saved_loop_depth=ast_loop_depth;int saved_super_class=ast_super_class_index;int saved_current_class=ast_current_class_index;
  ast_loop_depth=0;ast_breaking=ast_continuing=0;ast_current_class_index=declaring_class;ast_super_class_index=(declaring_class>=0&&ast_classes[declaring_class].parent[0])?class_index(ast_classes[declaring_class].parent):-1;ast_returning=0;ast_return_value=number_value(0);ast_call_depth++;
- if(receiver){AstValue self;memset(&self,0,sizeof(self));self.is_object=1;self.object=receiver;snprintf(self.text,sizeof(self.text),"<%s object #%lu>",receiver->class_name,receiver->id);variable_set("this",self);}
+ if(receiver){AstValue self;memset(&self,0,sizeof(self));self.is_object=1;self.object=receiver;snprintf(self.text,sizeof(self.text),"<%s object #%lu>",receiver->class_name,receiver->id);variable_set("this",self);}else if(declaring_class>=0)variable_set("this",number_value(0));
  int index=0;for(BalAstNode*p=params?params->child:NULL;p;p=p->next){char param[100];token_text(p->token,param,sizeof(param));variable_set(param,values[index++]);}
  execute(body);AstValue result=ast_return_value;int returned=ast_returning;ast_call_depth--;
  memcpy(ast_vars,saved,sizeof(ast_vars));ast_var_count=saved_count;ast_returning=was_returning;ast_return_value=previous_return;ast_loop_depth=saved_loop_depth;ast_super_class_index=saved_super_class;ast_current_class_index=saved_current_class;ast_breaking=ast_continuing=0;
