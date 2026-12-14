@@ -34,6 +34,14 @@ static void bal_runtime_error(const char *format, ...) {
     ast_runtime_error = 1;
 }
 static int ast_breaking, ast_continuing, ast_loop_depth;
+#define AST_MAX_MODULES 64
+static char *ast_module_paths[AST_MAX_MODULES];
+static char *ast_module_sources[AST_MAX_MODULES];
+static BalAstNode *ast_module_roots[AST_MAX_MODULES];
+static int ast_module_count;
+static int ast_import_depth;
+static int register_functions(BalAstNode *root);
+static int load_module(const char *path);
 
 static BalAstNode *child_at(BalAstNode *n, int index) {
     BalAstNode *c = n ? n->child : NULL;
@@ -450,10 +458,39 @@ static AstValue eval(BalAstNode *n) {
     }
     bal_runtime_error("invalid expression node.\n");ast_runtime_error=1;return number_value(0);
 }
+static int register_functions(BalAstNode *root) {
+    for(BalAstNode*n=root?root->child:NULL;n;n=n->next) if(n->kind==BAL_N_FUNCTION) {
+        if(ast_function_count>=AST_MAX_FUNCTIONS){bal_runtime_error("function limit exceeded.\n");return 0;}
+        BalAstNode *name=child_at(n,0),*params=child_at(n,1),*body=child_at(n,2);char b[100];token_text(name->token,b,sizeof(b));
+        for(int i=0;i<ast_function_count;i++) if(strcmp(ast_functions[i].name,b)==0){bal_runtime_error("duplicate function '%s'.\n",b);return 0;}
+        ast_functions[ast_function_count].params=params;ast_functions[ast_function_count].body=body;
+        snprintf(ast_functions[ast_function_count].name,sizeof(ast_functions[ast_function_count].name),"%s",b);ast_function_count++;
+    }
+    return 1;
+}
+static int load_module(const char *path) {
+    if(!path||!*path){bal_runtime_error("import path cannot be empty.\n");return 0;}
+    for(int i=0;i<ast_module_count;i++) if(strcmp(ast_module_paths[i],path)==0) return 1;
+    if(ast_module_count>=AST_MAX_MODULES||ast_import_depth>=32){bal_runtime_error("module limit or import depth exceeded.\n");return 0;}
+    FILE *f=fopen(path,"rb"); if(!f){bal_runtime_error("could not import module '%s'.\n",path);return 0;}
+    if(fseek(f,0,SEEK_END)!=0){fclose(f);bal_runtime_error("could not seek module '%s'.\n",path);return 0;}
+    long size=ftell(f); if(size<0||size>1024*1024||fseek(f,0,SEEK_SET)!=0){fclose(f);bal_runtime_error("module '%s' exceeds the 1 MB limit.\n",path);return 0;}
+    char *source=calloc((size_t)size+1,1); if(!source){fclose(f);bal_runtime_error("out of memory loading module.\n");return 0;}
+    size_t got=fread(source,1,(size_t)size,f); int close_status=fclose(f);
+    if(got!=(size_t)size||close_status!=0){free(source);bal_runtime_error("could not read module '%s'.\n",path);return 0;}
+    BalTokenList tokens; BalLexError le; if(!bal_lex(source,&tokens,&le)){free(source);bal_runtime_error("module lexer error at %d:%d: %s\n",le.line,le.column,le.message);return 0;}
+    BalAstNode *root=NULL; BalParseError pe; if(!bal_parse(&tokens,&root,&pe)){bal_tokens_free(&tokens);free(source);bal_runtime_error("module parser error at %d:%d: %s\n",pe.line,pe.column,pe.message);return 0;}
+    bal_tokens_free(&tokens); int slot=ast_module_count++;
+    ast_module_paths[slot]=malloc(strlen(path)+1); if(!ast_module_paths[slot]){ast_module_count--;bal_ast_free(root);free(source);bal_runtime_error("out of memory storing module path.\n");return 0;}
+    strcpy(ast_module_paths[slot],path); ast_module_sources[slot]=source; ast_module_roots[slot]=root;
+    ast_import_depth++; int ok=register_functions(root); if(ok)execute(root); ast_import_depth--;
+    return ok&&!ast_runtime_error;
+}
 static void execute(BalAstNode *n) {
     if(!n||ast_runtime_error||ast_returning||ast_breaking||ast_continuing)return;
     if(n->kind==BAL_N_PROGRAM||n->kind==BAL_N_BLOCK){for(BalAstNode*s=n->child;s&&!ast_runtime_error&&!ast_returning;s=s->next)execute(s);return;}
     if(n->kind==BAL_N_FUNCTION)return;
+    if(n->kind==BAL_N_IMPORT){char path[512];token_text(child_at(n,0)->token,path,sizeof(path));size_t len=strlen(path);if(len>=2){path[len-1]='\0';memmove(path,path+1,len-1);}load_module(path);return;}
     if(n->kind==BAL_N_TRY_CATCH){
         ast_runtime_error=0; ast_error_message[0]='\0';
         execute(child_at(n,0));
@@ -529,17 +566,14 @@ void bal_runtime_init(void) {
     memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));
     ast_var_count=ast_function_count=ast_returning=ast_call_depth=ast_runtime_error=0;
     ast_breaking=ast_continuing=ast_loop_depth=0;
+    ast_module_count=ast_import_depth=0;
+    memset(ast_module_paths,0,sizeof(ast_module_paths));memset(ast_module_sources,0,sizeof(ast_module_sources));memset(ast_module_roots,0,sizeof(ast_module_roots));
     ast_error_message[0]='\0';
     ast_return_value=number_value(0);
 }
 int bal_execute_ast_session(BalAstNode *root) {
     ast_runtime_error=0; ast_returning=0; ast_error_message[0]='\0';
-    for(BalAstNode*n=root?root->child:NULL;n;n=n->next)if(n->kind==BAL_N_FUNCTION){
-        if(ast_function_count>=AST_MAX_FUNCTIONS){bal_runtime_error("function limit exceeded.\n");return 0;}
-        BalAstNode *name=child_at(n,0),*params=child_at(n,1),*body=child_at(n,2);char b[100];token_text(name->token,b,sizeof(b));
-        for(int i=0;i<ast_function_count;i++)if(strcmp(ast_functions[i].name,b)==0){bal_runtime_error("duplicate function '%s'.\n",b);return 0;}
-        ast_functions[ast_function_count].params=params;ast_functions[ast_function_count].body=body;snprintf(ast_functions[ast_function_count].name,sizeof(ast_functions[ast_function_count].name),"%s",b);ast_function_count++;
-    }
+    if(!register_functions(root))return 0;
     execute(root);
     return !ast_runtime_error;
 }
