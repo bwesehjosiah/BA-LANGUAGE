@@ -130,7 +130,7 @@ static AstValue eval_call(BalAstNode *n) {
     }
     if(strcmp(name,"to_number")==0) {
         if(!args||!args->child||args->child->next) {
-            fprintf(stderr,"BAL Runtime Error: to_number() expects exactly one argument.\\n");
+            fprintf(stderr,"BAL Runtime Error: to_number() expects exactly one argument.\n");
             ast_runtime_error=1;
             return number_value(0);
         }
@@ -138,7 +138,7 @@ static AstValue eval_call(BalAstNode *n) {
         if(ast_runtime_error)return number_value(0);
         if(!value.is_string) {
             if(value.is_array) {
-                fprintf(stderr,"BAL Runtime Error: to_number() requires a number or numeric string.\\n");
+                fprintf(stderr,"BAL Runtime Error: to_number() requires a number or numeric string.\n");
                 ast_runtime_error=1;
                 return number_value(0);
             }
@@ -146,8 +146,8 @@ static AstValue eval_call(BalAstNode *n) {
         }
         char *start=value.text;
         while(isspace((unsigned char)*start))start++;
-        if(*start=='\\0') {
-            fprintf(stderr,"BAL Runtime Error: to_number() received an empty string.\\n");
+        if(*start=='\0') {
+            fprintf(stderr,"BAL Runtime Error: to_number() received an empty string.\n");
             ast_runtime_error=1;
             return number_value(0);
         }
@@ -155,8 +155,8 @@ static AstValue eval_call(BalAstNode *n) {
         char *end=NULL;
         double number=strtod(start,&end);
         while(end&&isspace((unsigned char)*end))end++;
-        if(end==start||!end||*end!='\\0'||errno==ERANGE||number!=number||number>1.7976931348623157e308||number< -1.7976931348623157e308) {
-            fprintf(stderr,"BAL Runtime Error: to_number() received invalid numeric text.\\n");
+        if(end==start||!end||*end!='\0'||errno==ERANGE||number!=number||number>1.7976931348623157e308||number< -1.7976931348623157e308) {
+            fprintf(stderr,"BAL Runtime Error: to_number() received invalid numeric text.\n");
             ast_runtime_error=1;
             return number_value(0);
         }
