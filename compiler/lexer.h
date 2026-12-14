@@ -1,0 +1,17 @@
+#ifndef BAL_LEXER_H
+#define BAL_LEXER_H
+#include <stddef.h>
+typedef enum {
+ BAL_T_EOF, BAL_T_NEWLINE, BAL_T_IDENTIFIER, BAL_T_NUMBER, BAL_T_STRING,
+ BAL_T_LET, BAL_T_SHOW, BAL_T_IF, BAL_T_ELSE, BAL_T_WHILE, BAL_T_FUNCTION, BAL_T_RETURN,
+ BAL_T_PLUS, BAL_T_MINUS, BAL_T_STAR, BAL_T_SLASH, BAL_T_ASSIGN, BAL_T_EQUAL,
+ BAL_T_NOT_EQUAL, BAL_T_GREATER, BAL_T_GREATER_EQUAL, BAL_T_LESS, BAL_T_LESS_EQUAL,
+ BAL_T_LEFT_PAREN, BAL_T_RIGHT_PAREN, BAL_T_LEFT_BRACE, BAL_T_RIGHT_BRACE, BAL_T_COMMA
+} BalTokenType;
+typedef struct { BalTokenType type; const char *start; size_t length; int line; int column; } BalToken;
+typedef struct { BalToken *items; size_t count; size_t capacity; } BalTokenList;
+typedef struct { int line; int column; char message[160]; } BalLexError;
+int bal_lex(const char *source, BalTokenList *tokens, BalLexError *error);
+void bal_tokens_free(BalTokenList *tokens);
+const char *bal_token_name(BalTokenType type);
+#endif
