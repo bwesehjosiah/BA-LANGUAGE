@@ -183,6 +183,17 @@ static void execute(BalAstNode *n) {
     if(n->kind==BAL_N_RETURN){if(ast_call_depth==0){fprintf(stderr,"BAL Runtime Error: return is only valid inside a function.\n");ast_runtime_error=1;return;}ast_return_value=eval(child_at(n,0));if(!ast_runtime_error)ast_returning=1;return;}
     if(n->kind==BAL_N_IF){AstValue c=eval(child_at(n,0));if(ast_runtime_error)return;if(!c.is_string&&c.number!=0)execute(child_at(n,1));else if(child_at(n,2))execute(child_at(n,2));return;}
     if(n->kind==BAL_N_WHILE){int iterations=0;while(!ast_runtime_error&&!ast_returning){AstValue c=eval(child_at(n,0));if(c.is_string||c.number==0)break;if(++iterations>100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\n");ast_runtime_error=1;break;}execute(child_at(n,1));}return;}
+    if(n->kind==BAL_N_FOR){
+        BalAstNode *var_node=child_at(n,0); AstValue collection=eval(child_at(n,1));
+        if(ast_runtime_error)return;
+        if(!collection.is_array||!collection.array){fprintf(stderr,"BAL Runtime Error: for-in requires an array.\\n");ast_runtime_error=1;return;}
+        char var_name[100]; token_text(var_node->token,var_name,sizeof(var_name));
+        for(int i=0;i<collection.array->count&&!ast_runtime_error&&!ast_returning;i++){
+            if(i>=100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\\n");ast_runtime_error=1;break;}
+            variable_set(var_name,collection.array->items[i]); execute(child_at(n,2));
+        }
+        return;
+    }
     fprintf(stderr,"BAL Runtime Error: unsupported statement node.\n");ast_runtime_error=1;
 }
 void bal_runtime_init(void) {
