@@ -129,10 +129,13 @@ static void execute(BalAstNode *n) {
     if(n->kind==BAL_N_WHILE){int iterations=0;while(!ast_runtime_error&&!ast_returning){AstValue c=eval(child_at(n,0));if(c.is_string||c.number==0)break;if(++iterations>100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\n");ast_runtime_error=1;break;}execute(child_at(n,1));}return;}
     fprintf(stderr,"BAL Runtime Error: unsupported statement node.\n");ast_runtime_error=1;
 }
-int bal_execute_ast(BalAstNode *root) {
+void bal_runtime_init(void) {
     memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));
     ast_var_count=ast_function_count=ast_returning=ast_call_depth=ast_runtime_error=0;
     ast_return_value=number_value(0);
+}
+int bal_execute_ast_session(BalAstNode *root) {
+    ast_runtime_error=0; ast_returning=0;
     for(BalAstNode*n=root?root->child:NULL;n;n=n->next)if(n->kind==BAL_N_FUNCTION){
         if(ast_function_count>=AST_MAX_FUNCTIONS){fprintf(stderr,"BAL Runtime Error: function limit exceeded.\n");return 0;}
         BalAstNode *name=child_at(n,0),*params=child_at(n,1),*body=child_at(n,2);char b[100];token_text(name->token,b,sizeof(b));
@@ -141,4 +144,8 @@ int bal_execute_ast(BalAstNode *root) {
     }
     execute(root);
     return !ast_runtime_error;
+}
+int bal_execute_ast(BalAstNode *root) {
+    bal_runtime_init();
+    return bal_execute_ast_session(root);
 }
