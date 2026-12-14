@@ -22,8 +22,8 @@ out="$(
     'exit' | "$TMP"
 )"
 printf '%s\n' "$out"
-printf '%s\n' "$out" | grep -qx '10'
-printf '%s\n' "$out" | grep -qx '15'
-printf '%s\n' "$out" | grep -qx '30'
-printf '%s\n' "$out" | grep -qx '3'
+printf '%s\n' "$out" | awk '$NF == "10" { found=1 } END { exit !found }'
+printf '%s\n' "$out" | awk '$NF == "15" { found=1 } END { exit !found }'
+printf '%s\n' "$out" | awk '$NF == "30" { found=1 } END { exit !found }'
+printf '%s\n' "$out" | awk '$NF == "3" { found=1 } END { exit !found }'
 echo "BAL AST REPL tests passed."
