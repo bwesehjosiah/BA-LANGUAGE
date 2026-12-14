@@ -27,7 +27,14 @@ static BalAstNode *parse_primary(Parser*p){
   for(;;){
    if(take(p,BAL_T_DOT)){
     if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected property name after '.'");bal_ast_free(n);return NULL;}
-    BalAstNode*m=node(BAL_N_MEMBER,*cur(p));append(m,n);append(m,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;n=m;continue;
+    BalToken method_token=*cur(p);BalAstNode *receiver=n;BalAstNode *method=node(BAL_N_IDENTIFIER,method_token);p->pos++;
+    if(take(p,BAL_T_LEFT_PAREN)){
+     BalAstNode *args=node(BAL_N_ARGUMENTS,method_token);if(!args){bal_ast_free(receiver);bal_ast_free(method);return NULL;}separators(p);
+     if(!is(p,BAL_T_RIGHT_PAREN)){do{BalAstNode *arg=parse_expr(p);if(!arg){bal_ast_free(receiver);bal_ast_free(method);bal_ast_free(args);return NULL;}append(args,arg);separators(p);}while(take(p,BAL_T_COMMA));}
+     if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after method arguments");bal_ast_free(receiver);bal_ast_free(method);bal_ast_free(args);return NULL;}
+     n=node(BAL_N_METHOD_CALL,method_token);append(n,receiver);append(n,method);append(n,args);
+    }else{n=node(BAL_N_MEMBER,method_token);append(n,receiver);append(n,method);}
+    continue;
    }
    if(take(p,BAL_T_LEFT_BRACKET)){
     BalAstNode *idx=node(BAL_N_INDEX,tok);BalAstNode *sub=parse_expr(p);
@@ -69,7 +76,7 @@ static BalAstNode *parse_statement(Parser*p){
  if(take(p,BAL_T_WHILE)){n=node(BAL_N_WHILE,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_FOR)){n=node(BAL_N_FOR,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected loop variable after for");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_IN)){fail(p,"expected 'in' after loop variable");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_FUNCTION)){n=node(BAL_N_FUNCTION,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected function name");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after function name");goto bad;}BalAstNode*params=node(BAL_N_PARAMETERS,tok);if(!params)goto bad;while(!is(p,BAL_T_RIGHT_PAREN)&&!p->failed){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parameter name");break;}append(params,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_COMMA))break;}if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after parameters");bal_ast_free(params);goto bad;}append(n,params);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
- if(is(p,BAL_T_IDENTIFIER)&&p->pos+1<p->t->count&&p->t->items[p->pos+1].type==BAL_T_LEFT_PAREN){
+ if(is(p,BAL_T_IDENTIFIER)&&p->pos+1<p->t->count&&(p->t->items[p->pos+1].type==BAL_T_LEFT_PAREN||(p->pos+3<p->t->count&&p->t->items[p->pos+1].type==BAL_T_DOT&&p->t->items[p->pos+3].type==BAL_T_LEFT_PAREN))){
   a=parse_expr(p);if(!a)goto bad;
   n=node(BAL_N_EXPRESSION,tok);if(!n)goto bad;append(n,a);return n;
  }
