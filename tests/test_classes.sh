@@ -83,3 +83,62 @@ if "$BIN" "$BIN.private-method.bal" >"$BIN.private-method.out" 2>&1; then echo "
 grep -Fq "private method access denied" "$BIN.private-method.out"
 rm -f "$BIN.access.bal" "$BIN.access.err" "$BIN.private-read.bal" "$BIN.private-read.out" "$BIN.private-write.bal" "$BIN.private-write.out" "$BIN.private-method.bal" "$BIN.private-method.out"
 echo "BAL constructor, methods, and access modifier tests passed."
+cat > "$BIN.static.bal" <<'BAL'
+class Calculator {
+    static let version = "1.0"
+    static let total = 0
+    static function add(a, b) {
+        return a + b
+    }
+    static function remember(value) {
+        Calculator.total = value
+    }
+    static function get_total() {
+        return Calculator.total
+    }
+}
+show(Calculator.version)
+show(Calculator.add(10, 20))
+Calculator.remember(75)
+show(Calculator.get_total())
+let calculator = Calculator()
+BAL
+static_out="$("$BIN" "$BIN.static.bal" 2>"$BIN.static.err" | tail -n +5)"
+expected_static=$(printf '1.0\n30\n75')
+[ "$static_out" = "$expected_static" ]
+cat > "$BIN.static-private.bal" <<'BAL'
+class Counter {
+    private static let secret = 7
+    private static function reveal() {
+        return Counter.secret
+    }
+    static function value() {
+        return Counter.reveal()
+    }
+}
+show(Counter.value())
+BAL
+private_out="$("$BIN" "$BIN.static-private.bal" 2>"$BIN.static-private.err" | tail -n +5)"
+[ "$private_out" = "7" ]
+cat > "$BIN.static-private-denied.bal" <<'BAL'
+class Counter {
+    private static let secret = 7
+}
+show(Counter.secret)
+BAL
+if "$BIN" "$BIN.static-private-denied.bal" >"$BIN.static-private-denied.out" 2>&1; then echo "Expected private static property access to fail." >&2; exit 1; fi
+grep -Fq "private static property access denied" "$BIN.static-private-denied.out"
+cat > "$BIN.static-instance-error.bal" <<'BAL'
+class Calculator {
+    static function add(a, b) {
+        return a + b
+    }
+}
+let calculator = Calculator()
+calculator.add(1, 2)
+BAL
+if "$BIN" "$BIN.static-instance-error.bal" >"$BIN.static-instance-error.out" 2>&1; then echo "Expected static method through instance to fail." >&2; exit 1; fi
+grep -Fq "no instance method 'add'" "$BIN.static-instance-error.out"
+rm -f "$BIN.static.bal" "$BIN.static.err" "$BIN.static-private.bal" "$BIN.static-private.err" "$BIN.static-private-denied.bal" "$BIN.static-private-denied.out" "$BIN.static-instance-error.bal" "$BIN.static-instance-error.out"
+echo "BAL static methods and properties tests passed."
+
