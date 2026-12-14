@@ -36,5 +36,7 @@ jobs:
         run: sh tests/test_input.sh
       - name: Test type conversions
         run: sh tests/test_type_conversion.sh
+      - name: Test string library
+        run: sh tests/test_string_library.sh
       - name: Test REPL
         run: sh tests/test_repl.sh
