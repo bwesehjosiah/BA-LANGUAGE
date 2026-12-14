@@ -242,8 +242,8 @@ static AstValue eval_call(BalAstNode *n) {
         snprintf(object->class_name, sizeof(object->class_name), "%s", ast_classes[class_id].name);
         object->id = ++ast_object_count;
         if(!class_initialize_fields(&ast_classes[class_id],object)){free(object->properties);free(object);return number_value(0);}
-        BalAstNode *initializer=class_method(&ast_classes[class_id],"init");
-        if(initializer){(void)invoke_ast_callable(child_at(initializer,1),child_at(initializer,2),args,"constructor",object,class_index(ast_classes[class_id].name),0);if(ast_runtime_error){free(object->properties);free(object);return number_value(0);}}
+        int initializer_owner=-1;BalAstNode *initializer=class_method_from(class_id,"init",&initializer_owner);
+        if(initializer){(void)invoke_ast_callable(child_at(initializer,1),child_at(initializer,2),args,"constructor",object,initializer_owner,0);if(ast_runtime_error){free(object->properties);free(object);return number_value(0);}}
         else if(args&&args->child){bal_runtime_error("class '%s' has no init() constructor but arguments were provided.\\n",name);ast_runtime_error=1;free(object->properties);free(object);return number_value(0);}
         AstValue result; memset(&result, 0, sizeof(result));
         result.is_object = 1; result.object = object;
