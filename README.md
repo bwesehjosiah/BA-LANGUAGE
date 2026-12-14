@@ -130,7 +130,7 @@ class Person {
 The runtime registers class definitions before executing a program and rejects duplicate class names. Native objects can now be created with `Person()`. Each instance receives a distinct identity, and `is_object(value)` checks whether a value is an object. BAL v1.8 adds `init(...)` constructors, the `this` reference, and instance method calls such as `person.introduce()`. Constructor arguments are checked against the `init` parameter list. Each object currently supports up to 128 properties.
 
 
-## Class inheritance (v1.9)
+## Advanced object-oriented programming (v2.0 — in progress)
 
 A class can extend a previously declared class. Child objects receive inherited fields, and child classes can call inherited methods or override them:
 
@@ -155,11 +155,49 @@ dog.speak()
 dog.bark()
 ```
 
-Parent classes must be declared before child classes. Child fields are initialized after inherited fields. A child method with the same name overrides the inherited method. If a child does not define `init(...)`, it inherits the parent's constructor. Explicit parent-constructor calls, multiple inheritance, and inheritance cycles are not supported yet.
+Parent classes must be declared before child classes. Child fields are initialized after inherited fields. A child method with the same name overrides the inherited method. If a child does not define `init(...)`, it inherits the parent's constructor. `super.method(...)` explicitly calls the parent implementation, and `super.init(...)` can invoke a parent constructor. Multi-level inheritance is supported. Multiple inheritance, access modifiers (`private`/`public`), and static methods are not implemented yet.
 
 Run the inheritance example and regression test with:
 
 ```sh
 ./bal examples/inheritance.bal
+sh tests/test_inheritance.sh
+```
+
+
+### Calling parent implementations with `super`
+
+Use `super.method(...)` inside an instance method to call the next implementation in the parent chain. This also works for constructors:
+
+```bal
+class Base {
+    let name = "Unknown"
+    function init(name) {
+        this.name = name
+    }
+    function speak() {
+        show("Base speaks")
+    }
+}
+
+class Child extends Base {
+    function init(name) {
+        super.init(name)
+    }
+    function speak() {
+        super.speak()
+        show("Child speaks")
+    }
+}
+
+let item = Child("Buddy")
+item.speak()
+show(item.name)
+```
+
+Run the advanced OOP example and tests:
+
+```sh
+./bal examples/advanced_oop.bal
 sh tests/test_inheritance.sh
 ```
