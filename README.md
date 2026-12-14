@@ -14,7 +14,7 @@ The early C interpreter currently supports:
 - `let` variable declarations
 - Numeric expressions and variable reassignment
 - `if/else` and `while` blocks
-- Comments beginning with `#`
+- Comments beginning with `#`\n- A lexer that creates source-positioned tokens and rejects unterminated strings or unknown characters
 - User-defined functions with up to 10 numeric parameters
 - Numeric `return` values
 - Function calls inside expressions, including nested calls
