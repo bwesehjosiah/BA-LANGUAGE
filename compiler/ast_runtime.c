@@ -1,0 +1,139 @@
+#include "ast_runtime.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define AST_MAX_VARS 256
+#define AST_MAX_FUNCTIONS 128
+#define AST_MAX_CALL_DEPTH 64
+
+typedef struct { char name[100]; char text[512]; int is_string; double number; } AstValue;
+typedef struct { char name[100]; AstValue value; } AstVariable;
+typedef struct { char name[100]; BalAstNode *params; BalAstNode *body; } AstFunction;
+
+static AstVariable ast_vars[AST_MAX_VARS];
+static int ast_var_count;
+static AstFunction ast_functions[AST_MAX_FUNCTIONS];
+static int ast_function_count;
+static int ast_returning;
+static AstValue ast_return_value;
+static int ast_call_depth;
+static int ast_runtime_error;
+
+static BalAstNode *child_at(BalAstNode *n, int index) {
+    BalAstNode *c = n ? n->child : NULL;
+    while (c && index-- > 0) c = c->next;
+    return c;
+}
+static void token_text(BalToken t, char *out, size_t size) {
+    size_t n = t.length < size - 1 ? t.length : size - 1;
+    memcpy(out, t.start, n); out[n] = '\0';
+}
+static AstValue number_value(double n) {
+    AstValue v; memset(&v, 0, sizeof(v)); v.number=n;
+    snprintf(v.text,sizeof(v.text),"%g",n); return v;
+}
+static AstValue string_value(const char *s) {
+    AstValue v; memset(&v,0,sizeof(v)); v.is_string=1;
+    snprintf(v.text,sizeof(v.text),"%s",s ? s : ""); return v;
+}
+static int variable_index(const char *name) {
+    for(int i=0;i<ast_var_count;i++) if(strcmp(ast_vars[i].name,name)==0) return i;
+    return -1;
+}
+static void variable_set(const char *name, AstValue value) {
+    int i=variable_index(name);
+    if(i<0) {
+        if(ast_var_count>=AST_MAX_VARS) { fprintf(stderr,"BAL Runtime Error: variable limit exceeded.\n"); ast_runtime_error=1; return; }
+        i=ast_var_count++; snprintf(ast_vars[i].name,sizeof(ast_vars[i].name),"%s",name);
+    }
+    ast_vars[i].value=value;
+}
+static AstValue eval(BalAstNode *n);
+static void execute(BalAstNode *n);
+
+static AstValue eval_call(BalAstNode *n) {
+    BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
+    char name[100]; token_text(name_node->token,name,sizeof(name));
+    int fi=-1;
+    for(int i=0;i<ast_function_count;i++) if(strcmp(ast_functions[i].name,name)==0){fi=i;break;}
+    if(fi<0){fprintf(stderr,"BAL Runtime Error: unknown function '%s'.\n",name);ast_runtime_error=1;return number_value(0);}
+    AstValue values[32]; int argc=0;
+    for(BalAstNode *a=args?args->child:NULL;a;a=a->next) {
+        if(argc>=32){fprintf(stderr,"BAL Runtime Error: too many function arguments.\n");ast_runtime_error=1;return number_value(0);}
+        values[argc++]=eval(a);
+    }
+    int expected=0; for(BalAstNode*p=ast_functions[fi].params->child;p;p=p->next) expected++;
+    if(argc!=expected){fprintf(stderr,"BAL Runtime Error: function '%s' expects %d arguments, got %d.\n",name,expected,argc);ast_runtime_error=1;return number_value(0);}
+    if(ast_call_depth>=AST_MAX_CALL_DEPTH){fprintf(stderr,"BAL Runtime Error: maximum function call depth exceeded.\n");ast_runtime_error=1;return number_value(0);}
+    AstVariable saved[AST_MAX_VARS]; int saved_count=ast_var_count;
+    memcpy(saved,ast_vars,sizeof(ast_vars));
+    int was_returning=ast_returning; AstValue previous_return=ast_return_value;
+    ast_returning=0; ast_return_value=number_value(0); ast_call_depth++;
+    int index=0;
+    for(BalAstNode*p=ast_functions[fi].params->child;p;p=p->next) {
+        char param[100]; token_text(p->token,param,sizeof(param)); variable_set(param,values[index++]);
+    }
+    execute(ast_functions[fi].body);
+    AstValue result=ast_return_value;
+    int returned=ast_returning;
+    ast_call_depth--;
+    memcpy(ast_vars,saved,sizeof(ast_vars)); ast_var_count=saved_count;
+    ast_returning=was_returning; ast_return_value=previous_return;
+    if(!returned){fprintf(stderr,"BAL Runtime Error: function '%s' finished without returning a value.\n",name);ast_runtime_error=1;return number_value(0);}
+    return result;
+}
+static AstValue eval(BalAstNode *n) {
+    if(!n || ast_runtime_error) return number_value(0);
+    if(n->kind==BAL_N_NUMBER){char b[128];token_text(n->token,b,sizeof(b));return number_value(strtod(b,NULL));}
+    if(n->kind==BAL_N_STRING){char b[512];token_text(n->token,b,sizeof(b));size_t l=strlen(b);if(l>=2){b[l-1]='\0';return string_value(b+1);}return string_value(b);}
+    if(n->kind==BAL_N_IDENTIFIER){char b[100];token_text(n->token,b,sizeof(b));int i=variable_index(b);if(i<0){fprintf(stderr,"BAL Runtime Error: unknown variable '%s'.\n",b);ast_runtime_error=1;return number_value(0);}return ast_vars[i].value;}
+    if(n->kind==BAL_N_CALL)return eval_call(n);
+    if(n->kind==BAL_N_UNARY){AstValue v=eval(child_at(n,0));if(v.is_string){fprintf(stderr,"BAL Runtime Error: unary operator requires a number.\n");ast_runtime_error=1;return number_value(0);}return number_value(n->token.type==BAL_T_MINUS?-v.number:v.number);}
+    if(n->kind==BAL_N_BINARY){
+        AstValue a=eval(child_at(n,0)), b=eval(child_at(n,1)); if(ast_runtime_error)return number_value(0);
+        if(a.is_string||b.is_string){fprintf(stderr,"BAL Runtime Error: operators currently require numeric operands.\n");ast_runtime_error=1;return number_value(0);}
+        switch(n->token.type){
+            case BAL_T_PLUS:return number_value(a.number+b.number);
+            case BAL_T_MINUS:return number_value(a.number-b.number);
+            case BAL_T_STAR:return number_value(a.number*b.number);
+            case BAL_T_SLASH:if(b.number==0){fprintf(stderr,"BAL Runtime Error: division by zero.\n");ast_runtime_error=1;return number_value(0);}return number_value(a.number/b.number);
+            case BAL_T_EQUAL:return number_value(a.number==b.number);
+            case BAL_T_NOT_EQUAL:return number_value(a.number!=b.number);
+            case BAL_T_GREATER:return number_value(a.number>b.number);
+            case BAL_T_GREATER_EQUAL:return number_value(a.number>=b.number);
+            case BAL_T_LESS:return number_value(a.number<b.number);
+            case BAL_T_LESS_EQUAL:return number_value(a.number<=b.number);
+            default:break;
+        }
+    }
+    fprintf(stderr,"BAL Runtime Error: invalid expression node.\n");ast_runtime_error=1;return number_value(0);
+}
+static void execute(BalAstNode *n) {
+    if(!n||ast_runtime_error||ast_returning)return;
+    if(n->kind==BAL_N_PROGRAM||n->kind==BAL_N_BLOCK){for(BalAstNode*s=n->child;s&&!ast_runtime_error&&!ast_returning;s=s->next)execute(s);return;}
+    if(n->kind==BAL_N_FUNCTION)return;
+    if(n->kind==BAL_N_LET||n->kind==BAL_N_ASSIGN){
+        BalAstNode *name_node=child_at(n,0),*value_node=child_at(n,1);char name[100];token_text(name_node->token,name,sizeof(name));
+        if(n->kind==BAL_N_ASSIGN&&variable_index(name)<0){fprintf(stderr,"BAL Runtime Error: cannot assign to unknown variable '%s'.\n",name);ast_runtime_error=1;return;}
+        variable_set(name,eval(value_node));return;
+    }
+    if(n->kind==BAL_N_SHOW){AstValue v=eval(child_at(n,0));if(!ast_runtime_error)printf("%s\n",v.text);return;}
+    if(n->kind==BAL_N_RETURN){if(ast_call_depth==0){fprintf(stderr,"BAL Runtime Error: return is only valid inside a function.\n");ast_runtime_error=1;return;}ast_return_value=eval(child_at(n,0));if(!ast_runtime_error)ast_returning=1;return;}
+    if(n->kind==BAL_N_IF){AstValue c=eval(child_at(n,0));if(ast_runtime_error)return;if(!c.is_string&&c.number!=0)execute(child_at(n,1));else if(child_at(n,2))execute(child_at(n,2));return;}
+    if(n->kind==BAL_N_WHILE){int iterations=0;while(!ast_runtime_error&&!ast_returning){AstValue c=eval(child_at(n,0));if(c.is_string||c.number==0)break;if(++iterations>100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\n");ast_runtime_error=1;break;}execute(child_at(n,1));}return;}
+    fprintf(stderr,"BAL Runtime Error: unsupported statement node.\n");ast_runtime_error=1;
+}
+int bal_execute_ast(BalAstNode *root) {
+    memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));
+    ast_var_count=ast_function_count=ast_returning=ast_call_depth=ast_runtime_error=0;
+    ast_return_value=number_value(0);
+    for(BalAstNode*n=root?root->child:NULL;n;n=n->next)if(n->kind==BAL_N_FUNCTION){
+        if(ast_function_count>=AST_MAX_FUNCTIONS){fprintf(stderr,"BAL Runtime Error: function limit exceeded.\n");return 0;}
+        BalAstNode *name=child_at(n,0),*params=child_at(n,1),*body=child_at(n,2);char b[100];token_text(name->token,b,sizeof(b));
+        for(int i=0;i<ast_function_count;i++)if(strcmp(ast_functions[i].name,b)==0){fprintf(stderr,"BAL Runtime Error: duplicate function '%s'.\n",b);return 0;}
+        ast_functions[ast_function_count].params=params;ast_functions[ast_function_count].body=body;snprintf(ast_functions[ast_function_count].name,sizeof(ast_functions[ast_function_count].name),"%s",b);ast_function_count++;
+    }
+    execute(root);
+    return !ast_runtime_error;
+}
