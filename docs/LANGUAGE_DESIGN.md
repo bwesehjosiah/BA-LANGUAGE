@@ -34,7 +34,7 @@ This is an early foundation, not yet a complete general-purpose language. Featur
 ## Language roadmap
 
 ### 1. Core language semantics
-- User-defined functions, parameters, return values, and local scope
+- **Implemented (early):** user-defined functions, up to 10 numeric parameters, numeric return values, nested calls in expressions, and function-local variable restoration
 - Consistent expression parsing, including precedence and grouping
 - Boolean values and logical operators
 - Clear syntax and runtime diagnostics with line and column information
@@ -109,4 +109,4 @@ The final syntax should be confirmed through implementation, examples, and tests
 
 ## Immediate engineering priority
 
-Implement user-defined functions with parameters, return values, and local scope. Add native tests first, then port the same behavior to the WebAssembly playground. This creates a reusable language capability that future programs—including calculators—can use without adding calculator-specific compiler code.
+The first implementation of user-defined numeric functions has been added to the C interpreter and copied into the WebAssembly playground compiler. The next priority is to run and expand the regression suite, then improve the type system and expression parser. Function support must remain a general language feature: applications such as calculators should be written in BAL rather than hardcoded into the compiler.
