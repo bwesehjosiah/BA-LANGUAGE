@@ -114,7 +114,7 @@ Keys are strings, and each map currently supports up to 256 entries.
 
 ## Object-oriented programming (v1.6 foundation)
 
-The lexer and parser now recognize `class` declarations containing field declarations and method declarations:
+The lexer and parser recognize `class` declarations containing field declarations and method declarations. Objects receive independent copies of their declared field defaults, and properties can be read or updated with dot notation:
 
 ```bal
 class Person {
@@ -127,4 +127,4 @@ class Person {
 }
 ```
 
-The runtime registers class definitions before executing a program and rejects duplicate class names. Native objects can now be created with `Person()`. Each instance receives a distinct identity, and `is_object(value)` checks whether a value is an object. Constructor arguments, per-instance properties, and method dispatch are the next implementation stages.
+The runtime registers class definitions before executing a program and rejects duplicate class names. Native objects can now be created with `Person()`. Each instance receives a distinct identity, and `is_object(value)` checks whether a value is an object. Constructor arguments and method dispatch are future implementation stages. Each object currently supports up to 128 properties.
