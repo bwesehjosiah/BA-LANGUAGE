@@ -64,6 +64,7 @@ static BalAstNode *parse_expr(Parser*p){BalAstNode*l=parse_add(p);if(l&&take(p,B
 static BalAstNode *parse_block(Parser*p);
 static BalAstNode *parse_statement(Parser*p){
  separators(p);BalToken tok=*cur(p);BalAstNode*n=NULL,*a=NULL;
+ if(take(p,BAL_T_STATIC)){BalAstNode *member=parse_statement(p);if(!member)return NULL;if(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION){fail(p,"static can only modify a class field or function");bal_ast_free(member);return NULL;}member->is_static=1;return member;}
  if(is(p,BAL_T_PUBLIC)||is(p,BAL_T_PRIVATE)){
   int visibility=is(p,BAL_T_PRIVATE)?1:0;p->pos++;
   BalAstNode *member=parse_statement(p);
