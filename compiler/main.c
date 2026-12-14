@@ -21,8 +21,22 @@ typedef struct {
     int is_string;
 } Variable;
 
+typedef struct {
+    char name[100];
+    char params[10][100];
+    int param_count;
+    int body_start;
+    int body_end;
+} Function;
+
 Variable vars[MAX_VARS];
 int var_count = 0;
+Function functions[100];
+int function_count = 0;
+char (*active_lines)[LINE_SIZE] = NULL;
+int return_active = 0;
+int return_depth = 0;
+double return_value = 0;
 
 char *expr;
 int math_error = 0;
@@ -78,6 +92,14 @@ void set_var(char *name, char *value, int is_string) {
 }
 
 /* Expression parser */
+void execute_range(char lines[][LINE_SIZE], int start, int end);
+
+int find_function(const char *name) {
+    for (int i = 0; i < function_count; i++)
+        if (strcmp(functions[i].name, name) == 0) return i;
+    return -1;
+}
+
 void skip_spaces(void) {
     while (isspace((unsigned char)*expr)) expr++;
 }
@@ -123,6 +145,94 @@ double primary(void) {
         }
 
         name[i] = '\0';
+        skip_spaces();
+
+        /* User-defined function call inside an expression. */
+        if (*expr == '(') {
+            expr++;
+            char arguments[10][512];
+            int argument_count = 0;
+            int depth = 0;
+            char argument[512];
+            int used = 0;
+
+            while (*expr && !math_error) {
+                if (*expr == '(') {
+                    depth++;
+                    if (used < 511) argument[used++] = *expr;
+                    expr++;
+                } else if (*expr == ')') {
+                    if (depth == 0) {
+                        expr++;
+                        if (used > 0 || argument_count > 0) {
+                            argument[used] = '\0';
+                            if (argument_count >= 10) { math_error = 1; return 0; }
+                            snprintf(arguments[argument_count++], 512, "%s", trim(argument));
+                        }
+                        break;
+                    }
+                    depth--;
+                    if (used < 511) argument[used++] = *expr;
+                    expr++;
+                } else if (*expr == ',' && depth == 0) {
+                    argument[used] = '\0';
+                    if (argument_count >= 10) { math_error = 1; return 0; }
+                    snprintf(arguments[argument_count++], 512, "%s", trim(argument));
+                    used = 0;
+                    expr++;
+                } else {
+                    if (used < 511) argument[used++] = *expr;
+                    expr++;
+                }
+            }
+
+            if (math_error) return 0;
+            int fn = find_function(name);
+            if (fn < 0 || argument_count != functions[fn].param_count) {
+                math_error = 1;
+                return 0;
+            }
+
+            double values[10];
+            char *saved_expr = expr;
+            for (int a = 0; a < argument_count; a++) {
+                values[a] = evaluate_math(arguments[a]);
+                if (math_error) { expr = saved_expr; return 0; }
+            }
+            expr = saved_expr;
+
+            Variable saved_vars[MAX_VARS];
+            int saved_count = var_count;
+            memcpy(saved_vars, vars, sizeof(vars));
+            int previous_return_active = return_active;
+            double previous_return_value = return_value;
+            return_active = 0;
+            return_value = 0;
+            return_depth++;
+
+            for (int a = 0; a < argument_count; a++) {
+                char value[100];
+                snprintf(value, sizeof(value), "%g", values[a]);
+                set_var(functions[fn].params[a], value, 0);
+            }
+
+            execute_range(active_lines, functions[fn].body_start,
+                          functions[fn].body_end);
+
+            double result = return_value;
+            int did_return = return_active;
+            return_depth--;
+            memcpy(vars, saved_vars, sizeof(vars));
+            var_count = saved_count;
+            return_active = previous_return_active;
+            return_value = previous_return_value;
+
+            if (!did_return) {
+                math_error = 1;
+                return 0;
+            }
+            return result;
+        }
 
         int index = find_var(name);
 
@@ -213,6 +323,47 @@ double evaluate_math(char *input) {
         math_error = 1;
 
     return result;
+}
+
+/* Register function declarations before executing top-level statements. */
+void register_functions(char lines[][LINE_SIZE], int count) {
+    function_count = 0;
+    for (int i = 0; i < count && function_count < 100; i++) {
+        char header[LINE_SIZE];
+        snprintf(header, sizeof(header), "%s", trim(lines[i]));
+        if (strncmp(header, "function ", 9) != 0) continue;
+
+        char *open_paren = strchr(header, '(');
+        char *close_paren = open_paren ? strchr(open_paren, ')') : NULL;
+        char *open_brace = strchr(header, '{');
+        if (!open_paren || !close_paren || !open_brace || close_paren > open_brace) {
+            printf("BAL Error: Invalid function declaration on line %d.\\n", i + 1);
+            continue;
+        }
+
+        Function *fn = &functions[function_count];
+        memset(fn, 0, sizeof(*fn));
+        *open_paren = '\\0';
+        snprintf(fn->name, sizeof(fn->name), "%s", trim(header + 9));
+
+        *close_paren = '\\0';
+        char params[512];
+        snprintf(params, sizeof(params), "%s", trim(open_paren + 1));
+        char *part = strtok(params, ",");
+        while (part && fn->param_count < 10) {
+            snprintf(fn->params[fn->param_count++], 100, "%s", trim(part));
+            part = strtok(NULL, ",");
+        }
+
+        int block_end = find_block_end(lines, i, count);
+        if (block_end < 0) {
+            printf("BAL Error: Missing closing brace for function '%s'.\\n", fn->name);
+            continue;
+        }
+        fn->body_start = i + 1;
+        fn->body_end = block_end;
+        function_count++;
+    }
 }
 
 /* Evaluate conditions without changing the original */
@@ -307,7 +458,7 @@ void show_value(char *value) {
 
 /* Execute program lines */
 void execute_range(char lines[][LINE_SIZE], int start, int end) {
-    for (int i = start; i < end; i++) {
+    for (int i = start; i < end && !return_active; i++) {
         char line[LINE_SIZE];
 
         snprintf(line, sizeof(line), "%s", lines[i]);
@@ -316,6 +467,25 @@ void execute_range(char lines[][LINE_SIZE], int start, int end) {
 
         if (*command == '\0' || *command == '#')
             continue;
+
+        /* FUNCTION DECLARATION: its body is executed only when called. */
+        if (strncmp(command, "function ", 9) == 0) {
+            int block_end = find_block_end(lines, i, end);
+            if (block_end >= 0) i = block_end;
+            continue;
+        }
+
+        /* RETURN */
+        if (strncmp(command, "return ", 7) == 0) {
+            if (return_depth == 0) {
+                printf("BAL Error: return can only be used inside a function.\\n");
+                continue;
+            }
+            return_value = evaluate_math(trim(command + 7));
+            if (!math_error) return_active = 1;
+            else printf("BAL Error: Invalid return expression.\\n");
+            continue;
+        }
 
         /* SHOW */
         if (strncmp(command, "show(", 5) == 0) {
@@ -509,7 +679,12 @@ void run_file(const char *filename) {
         return;
     }
 
-    char lines[MAX_LINES][LINE_SIZE];
+    char (*lines)[LINE_SIZE] = calloc(MAX_LINES, sizeof(*lines));
+    if (!lines) {
+        printf("BAL Error: Not enough memory to load source file.\\n");
+        fclose(file);
+        return;
+    }
     int count = 0;
 
     while (count < MAX_LINES &&
@@ -519,7 +694,11 @@ void run_file(const char *filename) {
 
     fclose(file);
 
+    active_lines = lines;
+    register_functions(lines, count);
     execute_range(lines, 0, count);
+    free(lines);
+    active_lines = NULL;
 }
 
 /* Main */
