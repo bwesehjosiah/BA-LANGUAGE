@@ -93,6 +93,8 @@ void set_var(char *name, char *value, int is_string) {
 
 /* Expression parser */
 void execute_range(char lines[][LINE_SIZE], int start, int end);
+int find_block_end(char lines[][LINE_SIZE], int start, int end);
+double evaluate_math(char *input);
 
 int find_function(const char *name) {
     for (int i = 0; i < function_count; i++)
