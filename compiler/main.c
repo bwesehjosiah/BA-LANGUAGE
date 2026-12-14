@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include "lexer.c"
 
 #define MAX_VARS 200
 #define MAX_LINES 2000
@@ -713,6 +714,28 @@ void run_file(const char *filename) {
     }
 
     fclose(file);
+
+    /* Tokenize the whole source before execution. */
+    size_t source_capacity = (size_t)count * LINE_SIZE + 1;
+    char *source = calloc(source_capacity, 1);
+    if (!source) {
+        printf("BAL Error: Not enough memory to tokenize source.\n");
+        free(lines);
+        return;
+    }
+    for (int n = 0; n < count; n++)
+        strncat(source, lines[n], source_capacity - strlen(source) - 1);
+    BalTokenList tokens;
+    BalLexError lex_error;
+    if (!bal_lex(source, &tokens, &lex_error)) {
+        printf("BAL Lexer Error at %d:%d: %s\n",
+               lex_error.line, lex_error.column, lex_error.message);
+        free(source);
+        free(lines);
+        return;
+    }
+    bal_tokens_free(&tokens);
+    free(source);
 
     active_lines = lines;
     register_functions(lines, count);
