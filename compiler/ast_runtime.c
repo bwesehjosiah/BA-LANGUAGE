@@ -14,8 +14,10 @@ typedef struct AstValue AstValue;
 typedef struct { AstValue *items; int count; } AstArray;
 typedef struct AstMap AstMap;
 typedef struct AstObject AstObject;
-struct AstObject { char class_name[100]; unsigned long id; };
+typedef struct AstProperty AstProperty;
+struct AstObject { char class_name[100]; unsigned long id; AstProperty *properties; int property_count; };
 struct AstValue { char name[100]; char text[512]; int is_string; int is_array; int is_map; int is_object; double number; AstArray *array; AstMap *map; AstObject *object; };
+struct AstProperty { char name[100]; AstValue value; };
 typedef struct { char key[100]; AstValue value; } AstMapEntry;
 struct AstMap { AstMapEntry *items; int count; };
 typedef struct { char name[100]; AstValue value; } AstVariable;
@@ -71,6 +73,22 @@ static AstValue number_value(double n) {
 static AstValue string_value(const char *s) {
     AstValue v; memset(&v,0,sizeof(v)); v.is_string=1;
     snprintf(v.text,sizeof(v.text),"%s",s ? s : ""); return v;
+}
+static int object_property_index(AstObject *object, const char *name) {
+    if (!object) return -1;
+    for (int i=0;i<object->property_count;i++) if (strcmp(object->properties[i].name,name)==0) return i;
+    return -1;
+}
+static int object_property_set(AstObject *object, const char *name, AstValue value) {
+    int i=object_property_index(object,name);
+    if(i<0) {
+        if(object->property_count>=128){bal_runtime_error("object property limit exceeded.\\n");ast_runtime_error=1;return 0;}
+        AstProperty *items=realloc(object->properties,(size_t)(object->property_count+1)*sizeof(AstProperty));
+        if(!items){bal_runtime_error("out of memory adding object property.\\n");ast_runtime_error=1;return 0;}
+        object->properties=items;i=object->property_count++;
+        snprintf(object->properties[i].name,sizeof(object->properties[i].name),"%s",name);
+    }
+    object->properties[i].value=value;return 1;
 }
 static int class_index(const char *name) {
     for (int i = 0; i < ast_class_count; i++) if (strcmp(ast_classes[i].name, name) == 0) return i;
@@ -204,6 +222,14 @@ static AstValue eval_call(BalAstNode *n) {
         }
         snprintf(object->class_name, sizeof(object->class_name), "%s", ast_classes[class_id].name);
         object->id = ++ast_object_count;
+        BalAstNode *class_body=ast_classes[class_id].body;
+        for(BalAstNode *member=class_body?class_body->child:NULL;member;member=member->next) {
+            if(member->kind==BAL_N_LET) {
+                char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));
+                AstValue initial=eval(child_at(member,1));
+                if(ast_runtime_error||!object_property_set(object,property_name,initial)){free(object->properties);free(object);return number_value(0);}
+            }
+        }
         AstValue result; memset(&result, 0, sizeof(result));
         result.is_object = 1; result.object = object;
         snprintf(result.text, sizeof(result.text), "<%s object #%lu>", object->class_name, object->id);
@@ -509,6 +535,14 @@ static AstValue eval(BalAstNode *n) {
         }
         snprintf(v.text,sizeof(v.text),"<array:%d>",v.array->count); return v;
     }
+    if(n->kind==BAL_N_MEMBER){
+        AstValue base=eval(child_at(n,0));char property[100];token_text(child_at(n,1)->token,property,sizeof(property));
+        if(ast_runtime_error)return number_value(0);
+        if(!base.is_object||!base.object){bal_runtime_error("property access requires an object.\\n");ast_runtime_error=1;return number_value(0);}
+        int index=object_property_index(base.object,property);
+        if(index<0){bal_runtime_error("object '%s' has no property '%s'.\\n",base.object->class_name,property);ast_runtime_error=1;return number_value(0);}
+        return base.object->properties[index].value;
+    }
     if(n->kind==BAL_N_INDEX){
         AstValue base=eval(child_at(n,0)); AstValue ix=eval(child_at(n,1));
         if(!base.is_array||!base.array||ix.is_string||ix.number<0||(int)ix.number!=ix.number||(int)ix.number>=base.array->count){
@@ -617,6 +651,13 @@ static void execute(BalAstNode *n) {
         char name[100]; token_text(n->token,name,sizeof(name));
         if(variable_index(name)<0){bal_runtime_error("cannot assign to unknown variable '%s'.\n",name);ast_runtime_error=1;return;}
         AstValue value=eval(child_at(n,0));if(!ast_runtime_error)variable_set(name,value);return;
+    }
+    if(n->kind==BAL_N_MEMBER_ASSIGN){
+        BalAstNode *target=child_at(n,0);AstValue base=eval(child_at(target,0));
+        char property[100];token_text(child_at(target,1)->token,property,sizeof(property));
+        if(ast_runtime_error)return;
+        if(!base.is_object||!base.object){bal_runtime_error("property assignment requires an object.\\n");ast_runtime_error=1;return;}
+        AstValue value=eval(child_at(n,1));if(!ast_runtime_error)object_property_set(base.object,property,value);return;
     }
     if(n->kind==BAL_N_INDEX_ASSIGN){
         BalAstNode *target=child_at(n,0),*value_node=child_at(n,1);
