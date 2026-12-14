@@ -22,7 +22,7 @@ typedef struct { char key[100]; AstValue value; } AstMapEntry;
 struct AstMap { AstMapEntry *items; int count; };
 typedef struct { char name[100]; AstValue value; } AstVariable;
 typedef struct { char name[100]; BalAstNode *params; BalAstNode *body; } AstFunction;
-typedef struct { char name[100]; BalAstNode *body; } AstClass;
+typedef struct { char name[100]; char parent[100]; BalAstNode *body; } AstClass;
 
 static AstVariable ast_vars[AST_MAX_VARS];
 static int ast_var_count;
@@ -213,7 +213,8 @@ static AstValue invoke_ast_callable(BalAstNode *params,BalAstNode *body,BalAstNo
  memcpy(ast_vars,saved,sizeof(ast_vars));ast_var_count=saved_count;ast_returning=was_returning;ast_return_value=previous_return;ast_loop_depth=saved_loop_depth;ast_breaking=ast_continuing=0;
  if(ast_runtime_error)return number_value(0);if(require_return&&!returned){bal_runtime_error("function '%s' finished without returning a value.\\n",name);ast_runtime_error=1;return number_value(0);}return returned?result:number_value(0);
 }
-static BalAstNode *class_method(AstClass *klass,const char *name){for(BalAstNode*m=klass&&klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0)return m;}return NULL;}
+static BalAstNode *class_method(AstClass *klass,const char *name){for(BalAstNode*m=klass&&klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0)return m;}if(klass&&klass->parent[0]){int parent=class_index(klass->parent);if(parent>=0)return class_method(&ast_classes[parent],name);}return NULL;}
+static int class_initialize_fields(AstClass *klass,AstObject *object){if(klass->parent[0]){int parent=class_index(klass->parent);if(parent<0){bal_runtime_error("unknown parent class '%s'.\n",klass->parent);ast_runtime_error=1;return 0;}if(!class_initialize_fields(&ast_classes[parent],object))return 0;}for(BalAstNode *member=klass->body?klass->body->child:NULL;member;member=member->next)if(member->kind==BAL_N_LET){char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));AstValue initial=eval(child_at(member,1));if(ast_runtime_error||!object_property_set(object,property_name,initial))return 0;}return 1;}
 static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
@@ -232,14 +233,7 @@ static AstValue eval_call(BalAstNode *n) {
         }
         snprintf(object->class_name, sizeof(object->class_name), "%s", ast_classes[class_id].name);
         object->id = ++ast_object_count;
-        BalAstNode *class_body=ast_classes[class_id].body;
-        for(BalAstNode *member=class_body?class_body->child:NULL;member;member=member->next) {
-            if(member->kind==BAL_N_LET) {
-                char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));
-                AstValue initial=eval(child_at(member,1));
-                if(ast_runtime_error||!object_property_set(object,property_name,initial)){free(object->properties);free(object);return number_value(0);}
-            }
-        }
+        if(!class_initialize_fields(&ast_classes[class_id],object)){free(object->properties);free(object);return number_value(0);}
         BalAstNode *initializer=class_method(&ast_classes[class_id],"init");
         if(initializer){(void)invoke_ast_callable(child_at(initializer,1),child_at(initializer,2),args,"constructor",object,0);if(ast_runtime_error){free(object->properties);free(object);return number_value(0);}}
         else if(args&&args->child){bal_runtime_error("class '%s' has no init() constructor but arguments were provided.\\n",name);ast_runtime_error=1;free(object->properties);free(object);return number_value(0);}
@@ -582,9 +576,15 @@ static int bal_register_ast_classes(BalAstNode *root) {
     for (BalAstNode *n = root ? root->child : NULL; n; n = n->next) {
         if (n->kind != BAL_N_CLASS) continue;
         BalAstNode *name_node = child_at(n, 0);
-        BalAstNode *body = child_at(n, 1);
+        BalAstNode *parent_node = child_at(n, 1);
+        BalAstNode *body = child_at(n, 2);
         char name[100];
         token_text(name_node->token, name, sizeof(name));
+        char parent[100] = "";
+        if (parent_node) {
+            token_text(parent_node->token, parent, sizeof(parent));
+            if (class_index(parent) < 0) { bal_runtime_error("parent class '%s' must be declared before class '%s'.\n", parent, name); return 0; }
+        }
         for (int i = 0; i < ast_class_count; i++) {
             if (strcmp(ast_classes[i].name, name) == 0) {
                 bal_runtime_error("duplicate class '%s'.\n", name);
@@ -596,6 +596,7 @@ static int bal_register_ast_classes(BalAstNode *root) {
             return 0;
         }
         snprintf(ast_classes[ast_class_count].name, sizeof(ast_classes[ast_class_count].name), "%s", name);
+        snprintf(ast_classes[ast_class_count].parent, sizeof(ast_classes[ast_class_count].parent), "%s", parent);
         ast_classes[ast_class_count].body = body;
         ast_class_count++;
     }
