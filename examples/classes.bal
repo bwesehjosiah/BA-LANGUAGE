@@ -1,24 +1,26 @@
-# BAL v1.7 per-instance properties
+# BAL v1.8 constructors, this, and instance methods
 class Person {
-    let name = "Josiah"
-    let age = 20
-    let active = 1
+    let name = "Unknown"
+    let age = 0
+
+    function init(name, age) {
+        this.name = name
+        this.age = age
+    }
+
+    function introduce() {
+        show(this.name)
+        show(this.age)
+    }
 }
 
-let first = Person()
-let second = Person()
+let first = Person("Josiah", 21)
+let second = Person("Alice", 19)
 
-show(first.name)
-show(first.age)
-show(first.active)
+first.introduce()
+second.introduce()
 
 first.name = "Boi Achiver"
-first.age = 21
-second.name = "Alice"
-
-show(first.name)
-show(first.age)
-show(second.name)
-show(second.age)
+first.introduce()
 show(is_object(first))
 show(is_object(second))
