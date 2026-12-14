@@ -32,5 +32,7 @@ jobs:
         run: sh tests/test_loop_control.sh
       - name: Test math built-ins
         run: sh tests/test_math_builtins.sh
+      - name: Test interactive input
+        run: sh tests/test_input.sh
       - name: Test REPL
         run: sh tests/test_repl.sh
