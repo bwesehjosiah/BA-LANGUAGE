@@ -200,6 +200,35 @@ static AstValue eval_call(BalAstNode *n) {
         }
         buffer[used]='\0'; return string_value(buffer);
     }
+    if(strcmp(name,"read_file")==0) {
+        AstValue v[1];
+        if(!builtin_collect_args(args,v,1,name)||!require_string(v[0],name))return string_value("");
+        FILE *file=fopen(v[0].text,"rb");
+        if(!file){fprintf(stderr,"BAL Runtime Error: read_file() could not open '%s'.\\n",v[0].text);ast_runtime_error=1;return string_value("");}
+        char buffer[512]; size_t used=0; int ch;
+        while((ch=fgetc(file))!=EOF) {
+            if(used>=sizeof(buffer)-1) {
+                fprintf(stderr,"BAL Runtime Error: read_file() supports files up to 511 bytes.\\n");
+                ast_runtime_error=1; fclose(file); return string_value("");
+            }
+            buffer[used++]=(char)ch;
+        }
+        if(ferror(file)){fprintf(stderr,"BAL Runtime Error: read_file() failed while reading '%s'.\\n",v[0].text);ast_runtime_error=1;fclose(file);return string_value("");}
+        if(fclose(file)!=0){fprintf(stderr,"BAL Runtime Error: read_file() could not close '%s'.\\n",v[0].text);ast_runtime_error=1;return string_value("");}
+        buffer[used]='\\0'; return string_value(buffer);
+    }
+    if(strcmp(name,"write_file")==0||strcmp(name,"append_file")==0) {
+        AstValue v[2];
+        if(!builtin_collect_args(args,v,2,name)||!require_string(v[0],name)||!require_string(v[1],name))return number_value(0);
+        const char *mode=strcmp(name,"write_file")==0?"wb":"ab";
+        FILE *file=fopen(v[0].text,mode);
+        if(!file){fprintf(stderr,"BAL Runtime Error: %s() could not open '%s'.\\n",name,v[0].text);ast_runtime_error=1;return number_value(0);}
+        size_t length=strlen(v[1].text);
+        size_t written=fwrite(v[1].text,1,length,file);
+        int close_result=fclose(file);
+        if(written!=length||close_result!=0){fprintf(stderr,"BAL Runtime Error: %s() failed writing '%s'.\\n",name,v[0].text);ast_runtime_error=1;return number_value(0);}
+        return number_value((double)written);
+    }
     if(strcmp(name,"input")==0) {
         if(args&&args->child&&args->child->next) {
             fprintf(stderr,"BAL Runtime Error: input() accepts zero or one prompt argument.\n");
