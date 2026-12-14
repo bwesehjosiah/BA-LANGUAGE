@@ -40,7 +40,7 @@ static char *ast_module_sources[AST_MAX_MODULES];
 static BalAstNode *ast_module_roots[AST_MAX_MODULES];
 static int ast_module_count;
 static int ast_import_depth;
-static int register_functions(BalAstNode *root);
+static int bal_register_ast_functions(BalAstNode *root);
 static int load_module(const char *path);
 
 static BalAstNode *child_at(BalAstNode *n, int index) {
@@ -458,7 +458,7 @@ static AstValue eval(BalAstNode *n) {
     }
     bal_runtime_error("invalid expression node.\n");ast_runtime_error=1;return number_value(0);
 }
-static int register_functions(BalAstNode *root) {
+static int bal_register_ast_functions(BalAstNode *root) {
     for(BalAstNode*n=root?root->child:NULL;n;n=n->next) if(n->kind==BAL_N_FUNCTION) {
         if(ast_function_count>=AST_MAX_FUNCTIONS){bal_runtime_error("function limit exceeded.\n");return 0;}
         BalAstNode *name=child_at(n,0),*params=child_at(n,1),*body=child_at(n,2);char b[100];token_text(name->token,b,sizeof(b));
@@ -483,7 +483,7 @@ static int load_module(const char *path) {
     bal_tokens_free(&tokens); int slot=ast_module_count++;
     ast_module_paths[slot]=malloc(strlen(path)+1); if(!ast_module_paths[slot]){ast_module_count--;bal_ast_free(root);free(source);bal_runtime_error("out of memory storing module path.\n");return 0;}
     strcpy(ast_module_paths[slot],path); ast_module_sources[slot]=source; ast_module_roots[slot]=root;
-    ast_import_depth++; int ok=register_functions(root); if(ok)execute(root); ast_import_depth--;
+    ast_import_depth++; int ok=bal_register_ast_functions(root); if(ok)execute(root); ast_import_depth--;
     return ok&&!ast_runtime_error;
 }
 static void execute(BalAstNode *n) {
@@ -573,7 +573,7 @@ void bal_runtime_init(void) {
 }
 int bal_execute_ast_session(BalAstNode *root) {
     ast_runtime_error=0; ast_returning=0; ast_error_message[0]='\0';
-    if(!register_functions(root))return 0;
+    if(!bal_register_ast_functions(root))return 0;
     execute(root);
     return !ast_runtime_error;
 }
