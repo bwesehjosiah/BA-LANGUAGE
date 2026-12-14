@@ -201,3 +201,32 @@ Run the advanced OOP example and tests:
 ./bal examples/advanced_oop.bal
 sh tests/test_inheritance.sh
 ```
+
+
+## Access modifiers (v2.0)
+
+Class fields and methods are public by default. Use `private` to restrict a member to methods declared in the same class. A private member cannot be read, written, or called from outside its declaring class:
+
+```bal
+class BankAccount {
+    private let balance = 0
+
+    private function adjust(amount) {
+        this.balance = this.balance + amount
+    }
+
+    public function deposit(amount) {
+        this.adjust(amount)
+    }
+
+    public function get_balance() {
+        return this.balance
+    }
+}
+
+let account = BankAccount()
+account.deposit(50)
+show(account.get_balance())
+```
+
+The runtime checks private property reads/writes and private method calls. `public` explicitly documents the default visibility. Static members are a separate planned feature and are not included in this stage.
