@@ -217,7 +217,7 @@ static AstValue invoke_ast_callable(BalAstNode *params,BalAstNode *body,BalAstNo
 }
 static BalAstNode *class_method_from(int class_id,const char *name,int *owner){
  while(class_id>=0){AstClass *klass=&ast_classes[class_id];
-  for(BalAstNode*m=klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0){if(owner)*owner=class_id;return m;}}
+  for(BalAstNode*m=klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION&&!m->is_static){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0){if(owner)*owner=class_id;return m;}}
   class_id=klass->parent[0]?class_index(klass->parent):-1;
  }
  return NULL;
