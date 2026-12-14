@@ -99,9 +99,107 @@ static double bal_ceil(double x) {
     long long whole=(long long)x;
     return (double)(x>(double)whole?whole+1:whole);
 }
+
+static int builtin_collect_args(BalAstNode *args, AstValue *values, int expected, const char *name) {
+    int count=0;
+    for(BalAstNode *a=args?args->child:NULL;a;a=a->next) {
+        if(count>=expected) {
+            fprintf(stderr,"BAL Runtime Error: %s() expects %d argument%s.\n",name,expected,expected==1?"":"s");
+            ast_runtime_error=1; return 0;
+        }
+        values[count]=eval(a);
+        if(ast_runtime_error)return 0;
+        count++;
+    }
+    if(count!=expected) {
+        fprintf(stderr,"BAL Runtime Error: %s() expects %d argument%s, got %d.\n",name,expected,expected==1?"":"s",count);
+        ast_runtime_error=1; return 0;
+    }
+    return 1;
+}
+static int require_string(AstValue value, const char *name) {
+    if(!value.is_string) {
+        fprintf(stderr,"BAL Runtime Error: %s() requires string arguments.\n",name);
+        ast_runtime_error=1; return 0;
+    }
+    return 1;
+}
+static AstValue string_split(const char *text, const char *separator) {
+    AstValue result; memset(&result,0,sizeof(result));
+    result.is_array=1; result.array=calloc(1,sizeof(AstArray));
+    if(!result.array) { fprintf(stderr,"BAL Runtime Error: out of memory in split().\n"); ast_runtime_error=1; return number_value(0); }
+    size_t sep_len=strlen(separator);
+    if(sep_len==0) { fprintf(stderr,"BAL Runtime Error: split() separator cannot be empty.\n"); ast_runtime_error=1; return number_value(0); }
+    const char *part=text, *match;
+    while((match=strstr(part,separator))!=NULL) {
+        size_t len=(size_t)(match-part); char piece[512];
+        if(len>=sizeof(piece))len=sizeof(piece)-1;
+        memcpy(piece,part,len); piece[len]='\0';
+        AstValue *items=realloc(result.array->items,(size_t)(result.array->count+1)*sizeof(AstValue));
+        if(!items){fprintf(stderr,"BAL Runtime Error: out of memory in split().\n");ast_runtime_error=1;return number_value(0);}
+        result.array->items=items; result.array->items[result.array->count++]=string_value(piece);
+        part=match+sep_len;
+    }
+    AstValue *items=realloc(result.array->items,(size_t)(result.array->count+1)*sizeof(AstValue));
+    if(!items){fprintf(stderr,"BAL Runtime Error: out of memory in split().\n");ast_runtime_error=1;return number_value(0);}
+    result.array->items=items; result.array->items[result.array->count++]=string_value(part);
+    snprintf(result.text,sizeof(result.text),"<array:%d>",result.array->count);
+    return result;
+}
+
 static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
+    if(strcmp(name,"upper")==0||strcmp(name,"lower")==0||strcmp(name,"trim")==0) {
+        AstValue v[1]; if(!builtin_collect_args(args,v,1,name)||!require_string(v[0],name))return string_value("");
+        char buffer[512]; snprintf(buffer,sizeof(buffer),"%s",v[0].text);
+        if(strcmp(name,"trim")==0) {
+            char *start=buffer; while(isspace((unsigned char)*start))start++;
+            char *end=start+strlen(start); while(end>start&&isspace((unsigned char)end[-1]))end--;
+            *end='\0'; memmove(buffer,start,(size_t)(end-start)+1);
+        } else {
+            for(size_t i=0;buffer[i];i++) {
+                unsigned char c=(unsigned char)buffer[i];
+                buffer[i]=(char)(strcmp(name,"upper")==0?toupper(c):tolower(c));
+            }
+        }
+        return string_value(buffer);
+    }
+    if(strcmp(name,"contains")==0) {
+        AstValue v[2]; if(!builtin_collect_args(args,v,2,name)||!require_string(v[0],name)||!require_string(v[1],name))return number_value(0);
+        return number_value(strstr(v[0].text,v[1].text)!=NULL);
+    }
+    if(strcmp(name,"replace")==0) {
+        AstValue v[3]; if(!builtin_collect_args(args,v,3,name)||!require_string(v[0],name)||!require_string(v[1],name)||!require_string(v[2],name))return string_value("");
+        if(!v[1].text[0]) { fprintf(stderr,"BAL Runtime Error: replace() search text cannot be empty.\n"); ast_runtime_error=1; return string_value(""); }
+        char buffer[512]; size_t used=0; const char *p=v[0].text,*found; size_t old_len=strlen(v[1].text),new_len=strlen(v[2].text);
+        while((found=strstr(p,v[1].text))!=NULL) {
+            size_t chunk=(size_t)(found-p); if(chunk>sizeof(buffer)-1-used)chunk=sizeof(buffer)-1-used;
+            memcpy(buffer+used,p,chunk); used+=chunk;
+            size_t add=new_len; if(add>sizeof(buffer)-1-used)add=sizeof(buffer)-1-used;
+            memcpy(buffer+used,v[2].text,add); used+=add; p=found+old_len;
+            if(used==sizeof(buffer)-1)break;
+        }
+        size_t tail=strlen(p); if(tail>sizeof(buffer)-1-used)tail=sizeof(buffer)-1-used;
+        memcpy(buffer+used,p,tail); used+=tail; buffer[used]='\0';
+        return string_value(buffer);
+    }
+    if(strcmp(name,"split")==0) {
+        AstValue v[2]; if(!builtin_collect_args(args,v,2,name)||!require_string(v[0],name)||!require_string(v[1],name))return number_value(0);
+        return string_split(v[0].text,v[1].text);
+    }
+    if(strcmp(name,"join")==0) {
+        AstValue v[2]; if(!builtin_collect_args(args,v,2,name)||!require_string(v[1],name))return string_value("");
+        if(!v[0].is_array||!v[0].array) { fprintf(stderr,"BAL Runtime Error: join() first argument must be an array.\n"); ast_runtime_error=1; return string_value(""); }
+        char buffer[512]; size_t used=0;
+        for(int i=0;i<v[0].array->count;i++) {
+            AstValue item=v[0].array->items[i];
+            if(item.is_array) { fprintf(stderr,"BAL Runtime Error: join() does not support nested arrays.\n"); ast_runtime_error=1; return string_value(""); }
+            if(i>0) { size_t sep=strlen(v[1].text); if(sep>sizeof(buffer)-1-used)sep=sizeof(buffer)-1-used; memcpy(buffer+used,v[1].text,sep); used+=sep; }
+            size_t len=strlen(item.text); if(len>sizeof(buffer)-1-used)len=sizeof(buffer)-1-used; memcpy(buffer+used,item.text,len); used+=len;
+        }
+        buffer[used]='\0'; return string_value(buffer);
+    }
     if(strcmp(name,"input")==0) {
         if(args&&args->child&&args->child->next) {
             fprintf(stderr,"BAL Runtime Error: input() accepts zero or one prompt argument.\n");
