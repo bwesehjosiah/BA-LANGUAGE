@@ -1,0 +1,50 @@
+#include "parser.h"
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct { const BalTokenList *t; size_t pos; BalParseError *e; int failed; } Parser;
+static BalToken *cur(Parser*p){return &p->t->items[p->pos];}
+static BalToken *prev(Parser*p){return &p->t->items[p->pos?p->pos-1:0];}
+static int is(Parser*p,BalTokenType t){return cur(p)->type==t;}
+static int take(Parser*p,BalTokenType t){if(is(p,t)){p->pos++;return 1;}return 0;}
+static void fail(Parser*p,const char*m){if(!p->failed&&p->e){p->e->line=cur(p)->line;p->e->column=cur(p)->column;snprintf(p->e->message,sizeof(p->e->message),"%s (found %s)",m,bal_token_name(cur(p)->type));}p->failed=1;}
+static BalAstNode *node(BalNodeKind k,BalToken tok){BalAstNode*n=calloc(1,sizeof(*n));if(n){n->kind=k;n->token=tok;}return n;}
+static void append(BalAstNode*p,BalAstNode*c){if(!p||!c)return;if(!p->child)p->child=c;else{BalAstNode*x=p->child;while(x->next)x=x->next;x->next=c;}}
+void bal_ast_free(BalAstNode*n){while(n){BalAstNode*x=n->next;bal_ast_free(n->child);free(n);n=x;}}
+static void separators(Parser*p){while(take(p,BAL_T_NEWLINE));}
+static BalAstNode *parse_expr(Parser*p);
+static BalAstNode *parse_primary(Parser*p){
+ BalToken tok=*cur(p);BalAstNode*n=NULL;
+ if(take(p,BAL_T_NUMBER))return node(BAL_N_NUMBER,tok);
+ if(take(p,BAL_T_STRING))return node(BAL_N_STRING,tok);
+ if(take(p,BAL_T_IDENTIFIER)){
+  n=node(BAL_N_IDENTIFIER,tok);if(!n)return NULL;
+  if(take(p,BAL_T_LEFT_PAREN)){BalAstNode*a=node(BAL_N_ARGUMENTS,tok);if(!a){bal_ast_free(n);return NULL;}separators(p);
+   if(!is(p,BAL_T_RIGHT_PAREN)){do{BalAstNode*v=parse_expr(p);if(!v){bal_ast_free(n);bal_ast_free(a);return NULL;}append(a,v);separators(p);}while(take(p,BAL_T_COMMA));}
+   if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after arguments");bal_ast_free(n);bal_ast_free(a);return NULL;}
+   BalAstNode*c=node(BAL_N_CALL,tok);if(!c){bal_ast_free(n);bal_ast_free(a);return NULL;}append(c,n);append(c,a);return c;
+  }return n;
+ }
+ if(take(p,BAL_T_LEFT_PAREN)){n=parse_expr(p);if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')'");bal_ast_free(n);return NULL;}return n;}
+ fail(p,"expected an expression");return NULL;
+}
+static BalAstNode *parse_unary(Parser*p){BalToken tok=*cur(p);if(take(p,BAL_T_MINUS)||take(p,BAL_T_PLUS)){BalAstNode*n=node(BAL_N_UNARY,tok);BalAstNode*x=parse_unary(p);if(!n||!x){bal_ast_free(n);bal_ast_free(x);return NULL;}append(n,x);return n;}return parse_primary(p);}
+static BalAstNode *binary(Parser*p,BalAstNode*left,BalToken op,BalAstNode*right){BalAstNode*n=node(BAL_N_BINARY,op);if(!n){bal_ast_free(left);bal_ast_free(right);return NULL;}append(n,left);append(n,right);return n;}
+static BalAstNode *parse_mul(Parser*p){BalAstNode*l=parse_unary(p);while(l&&!p->failed&&(is(p,BAL_T_STAR)||is(p,BAL_T_SLASH))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_unary(p);if(!r){bal_ast_free(l);return NULL;}l=binary(p,l,o,r);}return l;}
+static BalAstNode *parse_add(Parser*p){BalAstNode*l=parse_mul(p);while(l&&!p->failed&&(is(p,BAL_T_PLUS)||is(p,BAL_T_MINUS))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_mul(p);if(!r){bal_ast_free(l);return NULL;}l=binary(p,l,o,r);}return l;}
+static BalAstNode *parse_expr(Parser*p){BalAstNode*l=parse_add(p);if(l&&(is(p,BAL_T_EQUAL)||is(p,BAL_T_NOT_EQUAL)||is(p,BAL_T_GREATER)||is(p,BAL_T_GREATER_EQUAL)||is(p,BAL_T_LESS)||is(p,BAL_T_LESS_EQUAL))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_add(p);if(!r){bal_ast_free(l);return NULL;}l=binary(p,l,o,r);}return l;}
+static BalAstNode *parse_block(Parser*p);
+static BalAstNode *parse_statement(Parser*p){
+ separators(p);BalToken tok=*cur(p);BalAstNode*n=NULL,*a=NULL;
+ if(take(p,BAL_T_LET)){n=node(BAL_N_LET,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected variable name after let");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_ASSIGN)){fail(p,"expected '=' in variable declaration");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
+ if(take(p,BAL_T_SHOW)){n=node(BAL_N_SHOW,tok);if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after show");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after show expression");goto bad;}return n;}
+ if(take(p,BAL_T_RETURN)){n=node(BAL_N_RETURN,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
+ if(take(p,BAL_T_IF)){n=node(BAL_N_IF,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);separators(p);BalAstNode*b=parse_block(p);if(!b)goto bad;append(n,b);separators(p);if(take(p,BAL_T_ELSE)){separators(p);b=parse_block(p);if(!b)goto bad;append(n,b);}return n;}
+ if(take(p,BAL_T_WHILE)){n=node(BAL_N_WHILE,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
+ if(take(p,BAL_T_FUNCTION)){n=node(BAL_N_FUNCTION,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected function name");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after function name");goto bad;}BalAstNode*params=node(BAL_N_PARAMETERS,tok);if(!params)goto bad;while(!is(p,BAL_T_RIGHT_PAREN)&&!p->failed){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parameter name");break;}append(params,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_COMMA))break;}if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after parameters");bal_ast_free(params);goto bad;}append(n,params);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
+ if(is(p,BAL_T_IDENTIFIER)){BalToken name=*cur(p);p->pos++;if(!take(p,BAL_T_ASSIGN)){fail(p,"expected '=' after identifier");goto bad;}n=node(BAL_N_ASSIGN,name);a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
+ fail(p,"expected a statement");
+bad:bal_ast_free(n);bal_ast_free(a);return NULL;
+}
+static BalAstNode *parse_block(Parser*p){if(!take(p,BAL_T_LEFT_BRACE)){fail(p,"expected '{' to begin block");return NULL;}BalAstNode*b=node(BAL_N_BLOCK,*prev(p));if(!b)return NULL;separators(p);while(!is(p,BAL_T_RIGHT_BRACE)&&!is(p,BAL_T_EOF)&&!p->failed){size_t before=p->pos;BalAstNode*s=parse_statement(p);if(!s){bal_ast_free(b);return NULL;}append(b,s);if(p->pos==before){fail(p,"parser made no progress");bal_ast_free(b);return NULL;}if(!is(p,BAL_T_RIGHT_BRACE)&&!is(p,BAL_T_NEWLINE)&&!is(p,BAL_T_EOF)){fail(p,"expected a newline or '}' after statement");bal_ast_free(b);return NULL;}separators(p);}if(!take(p,BAL_T_RIGHT_BRACE)){fail(p,"expected '}' to close block");bal_ast_free(b);return NULL;}return b;}
+int bal_parse(const BalTokenList*t,BalAstNode**root,BalParseError*e){if(root)*root=NULL;if(!t||!root||!t->items||!t->count)return 0;if(e)memset(e,0,sizeof(*e));Parser p={t,0,e,0};BalToken start=*cur(&p);BalAstNode*r=node(BAL_N_PROGRAM,start);if(!r)return 0;separators(&p);while(!is(&p,BAL_T_EOF)&&!p.failed){size_t before=p.pos;BalAstNode*s=parse_statement(&p);if(!s){p.failed=1;break;}append(r,s);if(!is(&p,BAL_T_NEWLINE)&&!is(&p,BAL_T_EOF)&&!is(&p,BAL_T_RIGHT_BRACE)){fail(&p,"expected a newline after statement");break;}separators(&p);if(before==p.pos){fail(&p,"parser made no progress");break;}}if(p.failed){bal_ast_free(r);return 0;}*root=r;return 1;}
