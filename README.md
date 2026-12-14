@@ -127,4 +127,4 @@ class Person {
 }
 ```
 
-The runtime registers class definitions before executing a program and rejects duplicate class names. Native objects can now be created with `Person()`. Each instance receives a distinct identity, and `is_object(value)` checks whether a value is an object. Constructor arguments and method dispatch are future implementation stages. Each object currently supports up to 128 properties.
+The runtime registers class definitions before executing a program and rejects duplicate class names. Native objects can now be created with `Person()`. Each instance receives a distinct identity, and `is_object(value)` checks whether a value is an object. BAL v1.8 adds `init(...)` constructors, the `this` reference, and instance method calls such as `person.introduce()`. Constructor arguments are checked against the `init` parameter list. Each object currently supports up to 128 properties.
