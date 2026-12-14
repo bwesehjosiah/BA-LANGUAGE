@@ -1,0 +1,18 @@
+name: BAL compiler tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  compiler-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up C compiler
+        run: sudo apt-get update && sudo apt-get install -y build-essential
+      - name: Run BAL function tests
+        run: sh tests/test_functions.sh
