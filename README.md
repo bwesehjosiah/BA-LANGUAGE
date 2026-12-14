@@ -128,3 +128,38 @@ class Person {
 ```
 
 The runtime registers class definitions before executing a program and rejects duplicate class names. Native objects can now be created with `Person()`. Each instance receives a distinct identity, and `is_object(value)` checks whether a value is an object. BAL v1.8 adds `init(...)` constructors, the `this` reference, and instance method calls such as `person.introduce()`. Constructor arguments are checked against the `init` parameter list. Each object currently supports up to 128 properties.
+
+
+## Class inheritance (v1.9)
+
+A class can extend a previously declared class. Child objects receive inherited fields, and child classes can call inherited methods or override them:
+
+```bal
+class Animal {
+    let name = "Unknown"
+
+    function speak() {
+        show("Animal speaks")
+    }
+}
+
+class Dog extends Animal {
+    function bark() {
+        show("Woof!")
+    }
+}
+
+let dog = Dog()
+dog.name = "Buddy"
+dog.speak()
+dog.bark()
+```
+
+Parent classes must be declared before child classes. Child fields are initialized after inherited fields. A child method with the same name overrides the inherited method. If a child does not define `init(...)`, it inherits the parent's constructor. Explicit parent-constructor calls, multiple inheritance, and inheritance cycles are not supported yet.
+
+Run the inheritance example and regression test with:
+
+```sh
+./bal examples/inheritance.bal
+sh tests/test_inheritance.sh
+```
