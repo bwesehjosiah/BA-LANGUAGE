@@ -684,6 +684,8 @@ void execute_range(char lines[][LINE_SIZE], int start, int end) {
     }
 }
 
+static int bal_file_exit_status = 0;
+
 /* Run BAL source file */
 void run_file(const char *filename) {
     FILE *file = fopen(filename, "r");
@@ -747,7 +749,7 @@ void run_file(const char *filename) {
         return;
     }
     /* Execute the parsed AST while token lexemes still reference source. */
-    bal_execute_ast(ast);
+    bal_file_exit_status = bal_execute_ast(ast) ? 0 : 1;
     bal_ast_free(ast);
     bal_tokens_free(&tokens);
     free(source);
@@ -824,7 +826,7 @@ int main(int argc, char *argv[]) {
 
     if (argc > 1) {
         run_file(argv[1]);
-        return 0;
+        return bal_file_exit_status;
     }
 
     printf("Imagine. Code. Build. Achieve.\n");
