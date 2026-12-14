@@ -22,13 +22,19 @@ static BalAstNode *parse_primary(Parser*p){
   if(take(p,BAL_T_LEFT_PAREN)){BalAstNode*a=node(BAL_N_ARGUMENTS,tok);if(!a){bal_ast_free(n);return NULL;}separators(p);
    if(!is(p,BAL_T_RIGHT_PAREN)){do{BalAstNode*v=parse_expr(p);if(!v){bal_ast_free(n);bal_ast_free(a);return NULL;}append(a,v);separators(p);}while(take(p,BAL_T_COMMA));}
    if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after arguments");bal_ast_free(n);bal_ast_free(a);return NULL;}
-   BalAstNode*c=node(BAL_N_CALL,tok);if(!c){bal_ast_free(n);bal_ast_free(a);return NULL;}append(c,n);append(c,a);return c;
+   BalAstNode*c=node(BAL_N_CALL,tok);if(!c){bal_ast_free(n);bal_ast_free(a);return NULL;}append(c,n);append(c,a);n=c;
   }
-  while(take(p,BAL_T_LEFT_BRACKET)){
-   BalAstNode *idx=node(BAL_N_INDEX,tok);
-   BalAstNode *sub=parse_expr(p);
-   if(!sub||!take(p,BAL_T_RIGHT_BRACKET)){fail(p,"expected ']' after array index");bal_ast_free(n);bal_ast_free(idx);bal_ast_free(sub);return NULL;}
-   append(idx,n);append(idx,sub);n=idx;
+  for(;;){
+   if(take(p,BAL_T_DOT)){
+    if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected property name after '.'");bal_ast_free(n);return NULL;}
+    BalAstNode*m=node(BAL_N_MEMBER,*cur(p));append(m,n);append(m,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;n=m;continue;
+   }
+   if(take(p,BAL_T_LEFT_BRACKET)){
+    BalAstNode *idx=node(BAL_N_INDEX,tok);BalAstNode *sub=parse_expr(p);
+    if(!sub||!take(p,BAL_T_RIGHT_BRACKET)){fail(p,"expected ']' after array index");bal_ast_free(n);bal_ast_free(idx);bal_ast_free(sub);return NULL;}
+    append(idx,n);append(idx,sub);n=idx;continue;
+   }
+   break;
   }
   return n;
  }
@@ -71,14 +77,21 @@ static BalAstNode *parse_statement(Parser*p){
   BalToken name=*cur(p);p->pos++;
   BalAstNode *target=node(BAL_N_IDENTIFIER,name);
   if(!target)goto bad;
-  while(take(p,BAL_T_LEFT_BRACKET)){
-   BalAstNode *idx=node(BAL_N_INDEX,name);
-   BalAstNode *sub=parse_expr(p);
-   if(!sub||!take(p,BAL_T_RIGHT_BRACKET)){fail(p,"expected ']' after array index");bal_ast_free(target);bal_ast_free(idx);bal_ast_free(sub);goto bad;}
-   append(idx,target);append(idx,sub);target=idx;
+  for(;;){
+   if(take(p,BAL_T_DOT)){
+    if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected property name after '.'");bal_ast_free(target);goto bad;}
+    BalAstNode *member=node(BAL_N_MEMBER,*cur(p));append(member,target);append(member,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;target=member;continue;
+   }
+   if(take(p,BAL_T_LEFT_BRACKET)){
+    BalAstNode *idx=node(BAL_N_INDEX,name);BalAstNode *sub=parse_expr(p);
+    if(!sub||!take(p,BAL_T_RIGHT_BRACKET)){fail(p,"expected ']' after array index");bal_ast_free(target);bal_ast_free(idx);bal_ast_free(sub);goto bad;}
+    append(idx,target);append(idx,sub);target=idx;continue;
+   }
+   break;
   }
   if(!take(p,BAL_T_ASSIGN)){fail(p,"expected '=' after assignment target");bal_ast_free(target);goto bad;}
-  n=node(target->kind==BAL_N_IDENTIFIER?BAL_N_ASSIGN:BAL_N_INDEX_ASSIGN,name);
+  BalNodeKind assignment_kind=target->kind==BAL_N_IDENTIFIER?BAL_N_ASSIGN:(target->kind==BAL_N_MEMBER?BAL_N_MEMBER_ASSIGN:BAL_N_INDEX_ASSIGN);
+  n=node(assignment_kind,name);
   if(!n){bal_ast_free(target);goto bad;}
   if(target->kind==BAL_N_IDENTIFIER){bal_ast_free(target);}else append(n,target);
   a=parse_expr(p);if(!a)goto bad;append(n,a);return n;
