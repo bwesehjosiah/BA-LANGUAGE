@@ -82,6 +82,6 @@ if "$BIN" "$BIN.bad-super.bal" >"$BIN.bad-super.out" 2>&1; then
     echo "Expected unknown super method to fail." >&2
     exit 1
 fi
-grep -Fq "has no method 'missing'" "$BIN.bad-super.out"
+grep -Fq "has no instance method 'missing'" "$BIN.bad-super.out"
 rm -f "$BIN.err" "$BIN.override.bal" "$BIN.override.err" "$BIN.bad-parent.bal" "$BIN.bad-parent.out" "$BIN.super.bal" "$BIN.super.err" "$BIN.bad-super.bal" "$BIN.bad-super.out"
 echo "BAL inheritance and super tests passed."
