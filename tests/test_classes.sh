@@ -31,7 +31,7 @@ let person = Person()
 person.fly()
 BAL
 if "$BIN" "$BIN.missing-method.bal" >"$BIN.missing-method.out" 2>&1; then echo "Expected missing method error." >&2; exit 1; fi
-grep -Fq "has no method 'fly'" "$BIN.missing-method.out"
+grep -Fq "has no instance method 'fly'" "$BIN.missing-method.out"
 rm -f "$BIN.err" "$BIN.no-init.bal" "$BIN.no-init.out" "$BIN.missing-method.bal" "$BIN.missing-method.out"
 cat > "$BIN.access.bal" <<'BAL'
 class Account {
