@@ -29,7 +29,7 @@ static void bal_runtime_error(const char *format, ...) {
     va_list args; va_start(args, format);
     vsnprintf(ast_error_message, sizeof(ast_error_message), format, args);
     va_end(args);
-    bal_runtime_error("%s", ast_error_message);
+    fprintf(stderr, "BAL Runtime Error: %s", ast_error_message);
     if (!strchr(ast_error_message, '\n')) fputc('\n', stderr);
     ast_runtime_error = 1;
 }
@@ -455,8 +455,6 @@ static void execute(BalAstNode *n) {
     if(n->kind==BAL_N_PROGRAM||n->kind==BAL_N_BLOCK){for(BalAstNode*s=n->child;s&&!ast_runtime_error&&!ast_returning;s=s->next)execute(s);return;}
     if(n->kind==BAL_N_FUNCTION)return;
     if(n->kind==BAL_N_TRY_CATCH){
-        char previous_message[sizeof(ast_error_message)];
-        memcpy(previous_message,ast_error_message,sizeof(previous_message));
         ast_runtime_error=0; ast_error_message[0]='\0';
         execute(child_at(n,0));
         if(ast_runtime_error){
