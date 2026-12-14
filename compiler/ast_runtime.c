@@ -12,7 +12,9 @@
 
 typedef struct AstValue AstValue;
 typedef struct { AstValue *items; int count; } AstArray;
-struct AstValue { char name[100]; char text[512]; int is_string; int is_array; double number; AstArray *array; };
+typedef struct { char key[100]; AstValue value; } AstMapEntry;
+typedef struct { AstMapEntry *items; int count; } AstMap;
+struct AstValue { char name[100]; char text[512]; int is_string; int is_array; int is_map; double number; AstArray *array; AstMap *map; };
 typedef struct { char name[100]; AstValue value; } AstVariable;
 typedef struct { char name[100]; BalAstNode *params; BalAstNode *body; } AstFunction;
 
@@ -168,6 +170,39 @@ static AstValue string_split(const char *text, const char *separator) {
 static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
+    if(strcmp(name,"map")==0) {
+        if(args&&args->child){bal_runtime_error("map() expects no arguments.\\n");ast_runtime_error=1;return number_value(0);}
+        AstValue result; memset(&result,0,sizeof(result)); result.is_map=1; result.map=calloc(1,sizeof(AstMap));
+        if(!result.map){bal_runtime_error("out of memory creating map.\\n");ast_runtime_error=1;return number_value(0);}
+        snprintf(result.text,sizeof(result.text),"<map:0>"); return result;
+    }
+    if(strcmp(name,"set")==0) {
+        AstValue v[3]; if(!builtin_collect_args(args,v,3,name))return number_value(0);
+        if(!v[0].is_map||!v[0].map||!v[1].is_string){bal_runtime_error("set() expects a map, string key, and value.\\n");ast_runtime_error=1;return number_value(0);}
+        const char *key=v[1].text;
+        for(int i=0;i<v[0].map->count;i++) if(strcmp(v[0].map->items[i].key,key)==0){v[0].map->items[i].value=v[2];return number_value(1);}
+        if(v[0].map->count>=256){bal_runtime_error("map entry limit exceeded.\\n");ast_runtime_error=1;return number_value(0);}
+        AstMapEntry *items=realloc(v[0].map->items,(size_t)(v[0].map->count+1)*sizeof(AstMapEntry));
+        if(!items){bal_runtime_error("out of memory growing map.\\n");ast_runtime_error=1;return number_value(0);}
+        v[0].map->items=items; AstMapEntry *entry=&items[v[0].map->count++];
+        snprintf(entry->key,sizeof(entry->key),"%s",key); entry->value=v[2];
+        snprintf(v[0].text,sizeof(v[0].text),"<map:%d>",v[0].map->count); return number_value(1);
+    }
+    if(strcmp(name,"get")==0||strcmp(name,"has_key")==0) {
+        AstValue v[2]; if(!builtin_collect_args(args,v,2,name))return number_value(0);
+        if(!v[0].is_map||!v[0].map||!v[1].is_string){bal_runtime_error("%s() expects a map and string key.\\n",name);ast_runtime_error=1;return number_value(0);}
+        for(int i=0;i<v[0].map->count;i++) if(strcmp(v[0].map->items[i].key,v[1].text)==0)return strcmp(name,"get")==0?v[0].map->items[i].value:number_value(1);
+        if(strcmp(name,"has_key")==0)return number_value(0);
+        bal_runtime_error("get() key '%s' does not exist.\\n",v[1].text);ast_runtime_error=1;return number_value(0);
+    }
+    if(strcmp(name,"keys")==0) {
+        AstValue v[1]; if(!builtin_collect_args(args,v,1,name))return number_value(0);
+        if(!v[0].is_map||!v[0].map){bal_runtime_error("keys() expects a map.\\n");ast_runtime_error=1;return number_value(0);}
+        AstValue result; memset(&result,0,sizeof(result)); result.is_array=1; result.array=calloc(1,sizeof(AstArray));
+        if(!result.array){bal_runtime_error("out of memory creating keys array.\\n");ast_runtime_error=1;return number_value(0);}
+        for(int i=0;i<v[0].map->count;i++){AstValue *items=realloc(result.array->items,(size_t)(result.array->count+1)*sizeof(AstValue));if(!items){bal_runtime_error("out of memory growing keys array.\\n");ast_runtime_error=1;return number_value(0);}result.array->items=items;result.array->items[result.array->count++]=string_value(v[0].map->items[i].key);}
+        snprintf(result.text,sizeof(result.text),"<array:%d>",result.array->count);return result;
+    }
     if(strcmp(name,"upper")==0||strcmp(name,"lower")==0||strcmp(name,"trim")==0) {
         AstValue v[1]; if(!builtin_collect_args(args,v,1,name)||!require_string(v[0],name))return string_value("");
         char buffer[512]; snprintf(buffer,sizeof(buffer),"%s",v[0].text);
