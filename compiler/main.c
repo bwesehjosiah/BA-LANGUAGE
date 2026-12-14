@@ -697,10 +697,19 @@ void run_file(const char *filename) {
         return;
     }
     int count = 0;
+    char raw_line[LINE_SIZE];
 
-    while (count < MAX_LINES &&
-           fgets(lines[count], LINE_SIZE, file)) {
-        count++;
+    while (count < MAX_LINES && fgets(raw_line, sizeof(raw_line), file)) {
+        char *inline_else = strstr(raw_line, "} else {");
+        if (inline_else && count + 1 < MAX_LINES) {
+            char else_line[LINE_SIZE];
+            snprintf(else_line, sizeof(else_line), "%s", inline_else + 2);
+            inline_else[1] = '\0';
+            snprintf(lines[count++], LINE_SIZE, "%s", raw_line);
+            snprintf(lines[count++], LINE_SIZE, "%s", else_line);
+        } else {
+            snprintf(lines[count++], LINE_SIZE, "%s", raw_line);
+        }
     }
 
     fclose(file);
