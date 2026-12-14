@@ -55,9 +55,85 @@ static void variable_set(const char *name, AstValue value) {
 static AstValue eval(BalAstNode *n);
 static void execute(BalAstNode *n);
 
+static int builtin_number_args(BalAstNode *args, int expected, const char *name, AstValue *values) {
+    int count=0;
+    for(BalAstNode *a=args?args->child:NULL;a;a=a->next) {
+        if(count>=expected) {
+            fprintf(stderr,"BAL Runtime Error: %s() expects %d argument%s.\\n",name,expected,expected==1?"":"s");
+            ast_runtime_error=1;
+            return 0;
+        }
+        values[count]=eval(a);
+        if(ast_runtime_error)return 0;
+        if(values[count].is_string||values[count].is_array) {
+            fprintf(stderr,"BAL Runtime Error: %s() requires numeric arguments.\\n",name);
+            ast_runtime_error=1;
+            return 0;
+        }
+        count++;
+    }
+    if(count!=expected) {
+        fprintf(stderr,"BAL Runtime Error: %s() expects %d argument%s, got %d.\\n",name,expected,expected==1?"":"s",count);
+        ast_runtime_error=1;
+        return 0;
+    }
+    return 1;
+}
+static double bal_sqrt(double x) {
+    if(x==0)return 0;
+    double guess=x>1?x:1;
+    for(int i=0;i<100;i++) {
+        double next=0.5*(guess+x/guess);
+        if(next==guess)return next;
+        guess=next;
+    }
+    return guess;
+}
+static double bal_floor(double x) {
+    long long whole=(long long)x;
+    return (double)(x<(double)whole?whole-1:whole);
+}
+static double bal_ceil(double x) {
+    long long whole=(long long)x;
+    return (double)(x>(double)whole?whole+1:whole);
+}
 static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
+    if(strcmp(name,"abs")==0) {
+        AstValue v[1]; if(!builtin_number_args(args,1,name,v))return number_value(0);
+        return number_value(v[0].number<0?-v[0].number:v[0].number);
+    }
+    if(strcmp(name,"sqrt")==0) {
+        AstValue v[1]; if(!builtin_number_args(args,1,name,v))return number_value(0);
+        if(v[0].number<0) { fprintf(stderr,"BAL Runtime Error: sqrt() requires a non-negative number.\\n");ast_runtime_error=1;return number_value(0); }
+        return number_value(bal_sqrt(v[0].number));
+    }
+    if(strcmp(name,"pow")==0) {
+        AstValue v[2]; if(!builtin_number_args(args,2,name,v))return number_value(0);
+        double exponent=v[1].number;
+        if(exponent>10000||exponent< -10000||(double)(long long)exponent!=exponent) {
+            fprintf(stderr,"BAL Runtime Error: pow() currently requires a whole-number exponent between -10000 and 10000.\\n");ast_runtime_error=1;return number_value(0);
+        }
+        long long power=(long long)exponent; int negative=power<0;
+        unsigned long long count=(unsigned long long)(negative?-power:power);
+        double base=v[0].number,result=1;
+        while(count) { if(count&1)result*=base; count>>=1; if(count)base*=base; }
+        if(negative) { if(result==0){fprintf(stderr,"BAL Runtime Error: pow() cannot raise zero to a negative exponent.\\n");ast_runtime_error=1;return number_value(0);} result=1/result; }
+        return number_value(result);
+    }
+    if(strcmp(name,"round")==0||strcmp(name,"floor")==0||strcmp(name,"ceil")==0) {
+        AstValue v[1]; if(!builtin_number_args(args,1,name,v))return number_value(0);
+        double x=v[0].number;
+        if(x>9.22e18||x< -9.22e18){fprintf(stderr,"BAL Runtime Error: %s() input is outside the supported integer range.\\n",name);ast_runtime_error=1;return number_value(0);}
+        if(strcmp(name,"floor")==0)return number_value(bal_floor(x));
+        if(strcmp(name,"ceil")==0)return number_value(bal_ceil(x));
+        return number_value(x<0?(double)(long long)(x-0.5):(double)(long long)(x+0.5));
+    }
+    if(strcmp(name,"min")==0||strcmp(name,"max")==0) {
+        AstValue v[2]; if(!builtin_number_args(args,2,name,v))return number_value(0);
+        return number_value(strcmp(name,"min")==0?(v[0].number<v[1].number?v[0].number:v[1].number):(v[0].number>v[1].number?v[0].number:v[1].number));
+    }
     if(strcmp(name,"length")==0){
         if(!args||!args->child||args->child->next){fprintf(stderr,"BAL Runtime Error: length() expects exactly one argument.\n");ast_runtime_error=1;return number_value(0);}
         AstValue v=eval(args->child);
