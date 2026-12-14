@@ -1,0 +1,6 @@
+show("BAL File Handling")
+write_file("data.txt", "Hello from BAL!")
+append_file("data.txt", " - BA LANGUAGE")
+let content = read_file("data.txt")
+show(content)
+show("File handling completed!")
