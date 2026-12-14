@@ -184,10 +184,25 @@ static void execute(BalAstNode *n) {
     if(n->kind==BAL_N_IF){AstValue c=eval(child_at(n,0));if(ast_runtime_error)return;if(!c.is_string&&c.number!=0)execute(child_at(n,1));else if(child_at(n,2))execute(child_at(n,2));return;}
     if(n->kind==BAL_N_WHILE){int iterations=0;while(!ast_runtime_error&&!ast_returning){AstValue c=eval(child_at(n,0));if(c.is_string||c.number==0)break;if(++iterations>100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\n");ast_runtime_error=1;break;}execute(child_at(n,1));}return;}
     if(n->kind==BAL_N_FOR){
-        BalAstNode *var_node=child_at(n,0); AstValue collection=eval(child_at(n,1));
-        if(ast_runtime_error)return;
-        if(!collection.is_array||!collection.array){fprintf(stderr,"BAL Runtime Error: for-in requires an array.\\n");ast_runtime_error=1;return;}
+        BalAstNode *var_node=child_at(n,0), *iterable=child_at(n,1);
         char var_name[100]; token_text(var_node->token,var_name,sizeof(var_name));
+        if(iterable && iterable->kind==BAL_N_RANGE){
+            AstValue first=eval(child_at(iterable,0)), last=eval(child_at(iterable,1));
+            if(ast_runtime_error)return;
+            if(first.is_string||last.is_string||(int)first.number!=first.number||(int)last.number!=last.number){
+                fprintf(stderr,"BAL Runtime Error: range endpoints must be whole numbers.\\n");ast_runtime_error=1;return;
+            }
+            long start=(long)first.number, end=(long)last.number, step=start<=end?1:-1;
+            unsigned long iterations=0;
+            for(long value=start;!ast_runtime_error&&!ast_returning&&(step>0?value<=end:value>=end);value+=step){
+                if(++iterations>100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\\n");ast_runtime_error=1;break;}
+                variable_set(var_name,number_value((double)value)); execute(child_at(n,2));
+            }
+            return;
+        }
+        AstValue collection=eval(iterable);
+        if(ast_runtime_error)return;
+        if(!collection.is_array||!collection.array){fprintf(stderr,"BAL Runtime Error: for-in requires an array or numeric range.\\n");ast_runtime_error=1;return;}
         for(int i=0;i<collection.array->count&&!ast_runtime_error&&!ast_returning;i++){
             if(i>=100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\\n");ast_runtime_error=1;break;}
             variable_set(var_name,collection.array->items[i]); execute(child_at(n,2));
