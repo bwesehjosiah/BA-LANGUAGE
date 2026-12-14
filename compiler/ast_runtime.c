@@ -58,7 +58,7 @@ static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
     if(strcmp(name,"length")==0){
-        if(!args||!args->child||args->child->next){fprintf(stderr,"BAL Runtime Error: length() expects exactly one argument.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!args||!args->child||args->child->next){fprintf(stderr,"BAL Runtime Error: length() expects exactly one argument.\n");ast_runtime_error=1;return number_value(0);}
         AstValue v=eval(args->child);
         if(v.is_array&&v.array)return number_value(v.array->count);
         if(v.is_string)return number_value((double)strlen(v.text));
