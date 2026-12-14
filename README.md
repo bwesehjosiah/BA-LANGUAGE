@@ -15,12 +15,12 @@ The early C interpreter currently supports:
 - Numeric expressions and variable reassignment
 - `if/else` and `while` blocks
 - Comments beginning with `#`\n- A lexer that creates source-positioned tokens and rejects unterminated strings or unknown characters
-- User-defined functions with up to 10 numeric parameters
+- A lexer, recursive-descent parser, and AST-driven file runtime\n- User-defined functions with up to 10 parameters
 - Numeric `return` values
 - Function calls inside expressions, including nested calls
 - Local function variables and parameters restored after a function call
 
-The current implementation is an early language foundation. Strings, collections, modules, imports, and a complete standard library remain future work.
+The AST runtime currently executes numeric expressions and comparisons, string literals and values, variables, assignments, branches, loops, function calls, and returns. The interactive prompt still uses the older line executor and is the next migration target. Collections, modules, imports, and a complete standard library remain future work.
 
 ## Example
 
