@@ -339,16 +339,16 @@ void register_functions(char lines[][LINE_SIZE], int count) {
         char *close_paren = open_paren ? strchr(open_paren, ')') : NULL;
         char *open_brace = strchr(header, '{');
         if (!open_paren || !close_paren || !open_brace || close_paren > open_brace) {
-            printf("BAL Error: Invalid function declaration on line %d.\\n", i + 1);
+            printf("BAL Error: Invalid function declaration on line %d.\n", i + 1);
             continue;
         }
 
         Function *fn = &functions[function_count];
         memset(fn, 0, sizeof(*fn));
-        *open_paren = '\\0';
+        *open_paren = '\0';
         snprintf(fn->name, sizeof(fn->name), "%s", trim(header + 9));
 
-        *close_paren = '\\0';
+        *close_paren = '\0';
         char params[512];
         snprintf(params, sizeof(params), "%s", trim(open_paren + 1));
         char *part = strtok(params, ",");
@@ -359,7 +359,7 @@ void register_functions(char lines[][LINE_SIZE], int count) {
 
         int block_end = find_block_end(lines, i, count);
         if (block_end < 0) {
-            printf("BAL Error: Missing closing brace for function '%s'.\\n", fn->name);
+            printf("BAL Error: Missing closing brace for function '%s'.\n", fn->name);
             continue;
         }
         fn->body_start = i + 1;
@@ -480,12 +480,12 @@ void execute_range(char lines[][LINE_SIZE], int start, int end) {
         /* RETURN */
         if (strncmp(command, "return ", 7) == 0) {
             if (return_depth == 0) {
-                printf("BAL Error: return can only be used inside a function.\\n");
+                printf("BAL Error: return can only be used inside a function.\n");
                 continue;
             }
             return_value = evaluate_math(trim(command + 7));
             if (!math_error) return_active = 1;
-            else printf("BAL Error: Invalid return expression.\\n");
+            else printf("BAL Error: Invalid return expression.\n");
             continue;
         }
 
@@ -683,7 +683,7 @@ void run_file(const char *filename) {
 
     char (*lines)[LINE_SIZE] = calloc(MAX_LINES, sizeof(*lines));
     if (!lines) {
-        printf("BAL Error: Not enough memory to load source file.\\n");
+        printf("BAL Error: Not enough memory to load source file.\n");
         fclose(file);
         return;
     }
