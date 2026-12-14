@@ -60,6 +60,7 @@ let account = Account()
 show(account.balance)
 BAL
 if "$BIN" "$BIN.private-read.bal" >"$BIN.private-read.out" 2>&1; then echo "Expected private property read to fail." >&2; exit 1; fi
+grep -Fq "private property access denied" "$BIN.private-read.out"
 cat > "$BIN.private-write.bal" <<'BAL'
 class Account {
     private let balance = 100
@@ -68,6 +69,7 @@ let account = Account()
 account.balance = 200
 BAL
 if "$BIN" "$BIN.private-write.bal" >"$BIN.private-write.out" 2>&1; then echo "Expected private property write to fail." >&2; exit 1; fi
+grep -Fq "private property write denied" "$BIN.private-write.out"
 cat > "$BIN.private-method.bal" <<'BAL'
 class Account {
     private function secret() {
@@ -78,5 +80,6 @@ let account = Account()
 account.secret()
 BAL
 if "$BIN" "$BIN.private-method.bal" >"$BIN.private-method.out" 2>&1; then echo "Expected private method call to fail." >&2; exit 1; fi
+grep -Fq "private method access denied" "$BIN.private-method.out"
 rm -f "$BIN.access.bal" "$BIN.access.err" "$BIN.private-read.bal" "$BIN.private-read.out" "$BIN.private-write.bal" "$BIN.private-write.out" "$BIN.private-method.bal" "$BIN.private-method.out"
 echo "BAL constructor, methods, and access modifier tests passed."
