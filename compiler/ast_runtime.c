@@ -158,6 +158,7 @@ static void execute(BalAstNode *n) {
     if(!n||ast_runtime_error||ast_returning)return;
     if(n->kind==BAL_N_PROGRAM||n->kind==BAL_N_BLOCK){for(BalAstNode*s=n->child;s&&!ast_runtime_error&&!ast_returning;s=s->next)execute(s);return;}
     if(n->kind==BAL_N_FUNCTION)return;
+    if(n->kind==BAL_N_EXPRESSION){(void)eval(child_at(n,0));return;}
     if(n->kind==BAL_N_LET){
         BalAstNode *name_node=child_at(n,0),*value_node=child_at(n,1);
         char name[100]; token_text(name_node->token,name,sizeof(name));
