@@ -40,5 +40,7 @@ jobs:
         run: sh tests/test_string_library.sh
       - name: Test file handling
         run: sh tests/test_file_handling.sh
+      - name: Test error handling
+        run: sh tests/test_error_handling.sh
       - name: Test REPL
         run: sh tests/test_repl.sh
