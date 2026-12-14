@@ -31,8 +31,8 @@ static BalAstNode *parse_primary(Parser*p){
 static BalAstNode *parse_unary(Parser*p){BalToken tok=*cur(p);if(take(p,BAL_T_MINUS)||take(p,BAL_T_PLUS)){BalAstNode*n=node(BAL_N_UNARY,tok);BalAstNode*x=parse_unary(p);if(!n||!x){bal_ast_free(n);bal_ast_free(x);return NULL;}append(n,x);return n;}return parse_primary(p);}
 static BalAstNode *binary(BalAstNode*left,BalToken op,BalAstNode*right){BalAstNode*n=node(BAL_N_BINARY,op);if(!n){bal_ast_free(left);bal_ast_free(right);return NULL;}append(n,left);append(n,right);return n;}
 static BalAstNode *parse_mul(Parser*p){BalAstNode*l=parse_unary(p);while(l&&!p->failed&&(is(p,BAL_T_STAR)||is(p,BAL_T_SLASH))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_unary(p);if(!r){bal_ast_free(l);return NULL;}l=binary(l,o,r);}return l;}
-static BalAstNode *parse_add(Parser*p){BalAstNode*l=parse_mul(p);while(l&&!p->failed&&(is(p,BAL_T_PLUS)||is(p,BAL_T_MINUS))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_mul(p);if(!r){bal_ast_free(l);return NULL;}l=binary(p,l,o,r);}return l;}
-static BalAstNode *parse_expr(Parser*p){BalAstNode*l=parse_add(p);if(l&&(is(p,BAL_T_EQUAL)||is(p,BAL_T_NOT_EQUAL)||is(p,BAL_T_GREATER)||is(p,BAL_T_GREATER_EQUAL)||is(p,BAL_T_LESS)||is(p,BAL_T_LESS_EQUAL))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_add(p);if(!r){bal_ast_free(l);return NULL;}l=binary(p,l,o,r);}return l;}
+static BalAstNode *parse_add(Parser*p){BalAstNode*l=parse_mul(p);while(l&&!p->failed&&(is(p,BAL_T_PLUS)||is(p,BAL_T_MINUS))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_mul(p);if(!r){bal_ast_free(l);return NULL;}l=binary(l,o,r);}return l;}
+static BalAstNode *parse_expr(Parser*p){BalAstNode*l=parse_add(p);if(l&&(is(p,BAL_T_EQUAL)||is(p,BAL_T_NOT_EQUAL)||is(p,BAL_T_GREATER)||is(p,BAL_T_GREATER_EQUAL)||is(p,BAL_T_LESS)||is(p,BAL_T_LESS_EQUAL))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_add(p);if(!r){bal_ast_free(l);return NULL;}l=binary(l,o,r);}return l;}
 static BalAstNode *parse_block(Parser*p);
 static BalAstNode *parse_statement(Parser*p){
  separators(p);BalToken tok=*cur(p);BalAstNode*n=NULL,*a=NULL;
