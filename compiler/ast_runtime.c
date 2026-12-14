@@ -576,8 +576,10 @@ static int bal_register_ast_classes(BalAstNode *root) {
     for (BalAstNode *n = root ? root->child : NULL; n; n = n->next) {
         if (n->kind != BAL_N_CLASS) continue;
         BalAstNode *name_node = child_at(n, 0);
-        BalAstNode *parent_node = child_at(n, 1);
-        BalAstNode *body = child_at(n, 2);
+        BalAstNode *second = child_at(n, 1);
+        int has_parent = second && second->kind != BAL_N_BLOCK;
+        BalAstNode *parent_node = has_parent ? second : NULL;
+        BalAstNode *body = has_parent ? child_at(n, 2) : second;
         char name[100];
         token_text(name_node->token, name, sizeof(name));
         char parent[100] = "";
