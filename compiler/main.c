@@ -754,51 +754,136 @@ void run_file(const char *filename) {
     free(lines);
 }
 
-/* Main */
+/* Parse and execute one REPL submission using the persistent AST runtime. */
+#define REPL_MAX_SUBMISSIONS 1024
+static BalAstNode *repl_roots[REPL_MAX_SUBMISSIONS];
+static char *repl_sources[REPL_MAX_SUBMISSIONS];
+static int repl_submission_count;
+
+static int repl_brace_balance(const char *s) {
+    int depth = 0, quoted = 0, escaped = 0;
+    for (size_t i = 0; s[i]; i++) {
+        char c = s[i];
+        if (quoted) {
+            if (escaped) escaped = 0;
+            else if (c == '\\\\') escaped = 1;
+            else if (c == quoted) quoted = 0;
+            continue;
+        }
+        if (c == '"' || c == '\\'') { quoted = c; continue; }
+        if (c == '#') break;
+        if (c == '{') depth++;
+        else if (c == '}') depth--;
+    }
+    return depth;
+}
+
+static void repl_execute_submission(const char *input) {
+    if (repl_submission_count >= REPL_MAX_SUBMISSIONS) {
+        fprintf(stderr, "BAL REPL Error: submission limit reached. Restart BAL.\\n");
+        return;
+    }
+    size_t length = strlen(input);
+    char *source = malloc(length + 2);
+    if (!source) { fprintf(stderr, "BAL REPL Error: out of memory.\\n"); return; }
+    memcpy(source, input, length);
+    if (!length || source[length - 1] != '\\n') source[length++] = '\\n';
+    source[length] = '\\0';
+
+    BalTokenList tokens;
+    BalLexError lex_error;
+    if (!bal_lex(source, &tokens, &lex_error)) {
+        fprintf(stderr, "BAL Lexer Error at %d:%d: %s\\n",
+                lex_error.line, lex_error.column, lex_error.message);
+        free(source);
+        return;
+    }
+    BalAstNode *ast = NULL;
+    BalParseError parse_error;
+    if (!bal_parse(&tokens, &ast, &parse_error)) {
+        fprintf(stderr, "BAL Parser Error at %d:%d: %s\\n",
+                parse_error.line, parse_error.column, parse_error.message);
+        bal_tokens_free(&tokens);
+        free(source);
+        return;
+    }
+    bal_tokens_free(&tokens);
+    /* Keep source and AST alive: registered functions refer to AST nodes. */
+    repl_sources[repl_submission_count] = source;
+    repl_roots[repl_submission_count] = ast;
+    repl_submission_count++;
+    bal_execute_ast_session(ast);
+}
+
+/* Interactive REPL uses exactly the same lexer, parser and AST runtime as files. */
 int main(int argc, char *argv[]) {
-    printf("==============================\n");
-    printf("       BA LANGUAGE (BAL)\n");
-    printf("       Created by Boi Achiver\n");
-    printf("==============================\n");
+    printf("==============================\\n");
+    printf("       BA LANGUAGE (BAL)\\n");
+    printf("       Created by Boi Achiver\\n");
+    printf("==============================\\n");
 
     if (argc > 1) {
         run_file(argv[1]);
         return 0;
     }
 
-    printf("Imagine. Code. Build. Achieve.\n");
-    printf("Type help for commands.\n");
+    printf("Imagine. Code. Build. Achieve.\\n");
+    printf("Type help for commands. Submit a blank line to cancel a block.\\n");
+    bal_runtime_init();
 
     char input[LINE_SIZE];
+    char submission[LINE_SIZE * 64];
+    size_t used = 0;
+    int balance = 0;
 
     while (1) {
-        printf("BAL >>> ");
-
-        if (!fgets(input, sizeof(input), stdin))
-            break;
+        printf(balance > 0 ? "... " : "BAL >>> ");
+        fflush(stdout);
+        if (!fgets(input, sizeof(input), stdin)) break;
 
         char *command = trim(input);
-
-        if (strcmp(command, "exit") == 0) {
-            printf("Goodbye from BA LANGUAGE!\n");
+        if (balance == 0 && used == 0 && strcmp(command, "exit") == 0) {
+            printf("Goodbye from BA LANGUAGE!\\n");
             break;
         }
-
-        if (strcmp(command, "help") == 0) {
-            printf("\nBA LANGUAGE COMMANDS\n");
-            printf("show(\"Hello World\")\n");
-            printf("let age = 20\n");
-            printf("show(age)\n");
-            printf("exit\n\n");
+        if (balance == 0 && used == 0 && strcmp(command, "help") == 0) {
+            printf("\\nBA LANGUAGE REPL\\n");
+            printf("show(\\\"Hello World\\\")\\nlet age = 20\\nshow(age)\\n");
+            printf("Multi-line functions, if/else and while blocks are supported.\\n");
+            printf("Type exit to leave.\\n\\n");
+            continue;
+        }
+        if (balance == 0 && used == 0 && *command == '\\0') continue;
+        if (balance > 0 && *command == '\\0') {
+            used = 0; balance = 0; submission[0] = '\\0';
+            printf("BAL: pending block cancelled.\\n");
             continue;
         }
 
-        char lines[2][LINE_SIZE] = {{0}};
+        size_t n = strlen(input);
+        if (used + n + 1 >= sizeof(submission)) {
+            fprintf(stderr, "BAL REPL Error: submission is too large.\\n");
+            used = 0; balance = 0;
+            continue;
+        }
+        memcpy(submission + used, input, n + 1);
+        used += n;
+        balance += repl_brace_balance(input);
+        if (balance < 0) {
+            fprintf(stderr, "BAL REPL Error: unexpected closing brace.\\n");
+            used = 0; balance = 0;
+            continue;
+        }
+        if (balance > 0) continue;
 
-        snprintf(lines[0], LINE_SIZE, "%s", command);
-
-        execute_range(lines, 0, 1);
+        repl_execute_submission(submission);
+        used = 0;
+        submission[0] = '\\0';
     }
 
+    for (int i = 0; i < repl_submission_count; i++) {
+        bal_ast_free(repl_roots[i]);
+        free(repl_sources[i]);
+    }
     return 0;
 }
