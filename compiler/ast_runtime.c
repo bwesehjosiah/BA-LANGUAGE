@@ -7,7 +7,9 @@
 #define AST_MAX_FUNCTIONS 128
 #define AST_MAX_CALL_DEPTH 64
 
-typedef struct { char name[100]; char text[512]; int is_string; double number; } AstValue;
+typedef struct AstValue AstValue;
+typedef struct { AstValue *items; int count; } AstArray;
+struct AstValue { char name[100]; char text[512]; int is_string; int is_array; double number; AstArray *array; };
 typedef struct { char name[100]; AstValue value; } AstVariable;
 typedef struct { char name[100]; BalAstNode *params; BalAstNode *body; } AstFunction;
 
@@ -55,6 +57,13 @@ static void execute(BalAstNode *n);
 static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
+    if(strcmp(name,"length")==0){
+        if(!args||!args->child||args->child->next){fprintf(stderr,"BAL Runtime Error: length() expects exactly one argument.\\n");ast_runtime_error=1;return number_value(0);}
+        AstValue v=eval(args->child);
+        if(v.is_array&&v.array)return number_value(v.array->count);
+        if(v.is_string)return number_value((double)strlen(v.text));
+        fprintf(stderr,"BAL Runtime Error: length() requires an array or string.\\n");ast_runtime_error=1;return number_value(0);
+    }
     int fi=-1;
     for(int i=0;i<ast_function_count;i++) if(strcmp(ast_functions[i].name,name)==0){fi=i;break;}
     if(fi<0){fprintf(stderr,"BAL Runtime Error: unknown function '%s'.\n",name);ast_runtime_error=1;return number_value(0);}
