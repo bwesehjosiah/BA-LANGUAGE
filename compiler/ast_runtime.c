@@ -398,7 +398,7 @@ static AstValue eval_call(BalAstNode *n) {
     if(strcmp(name,"length")==0){
         if(!args||!args->child||args->child->next){bal_runtime_error("length() expects exactly one argument.\n");ast_runtime_error=1;return number_value(0);}
         AstValue v=eval(args->child);
-        if(v.is_array&&v.array)return number_value(v.array->count);
+        if(v.is_array&&v.array)return number_value(v.array->count);\n        if(v.is_map&&v.map)return number_value(v.map->count);
         if(v.is_string)return number_value((double)strlen(v.text));
         bal_runtime_error("length() requires an array or string.\n");ast_runtime_error=1;return number_value(0);
     }
@@ -561,7 +561,11 @@ static void execute(BalAstNode *n) {
         }
         AstValue value=eval(value_node);if(!ast_runtime_error)base.array->items[(int)ix.number]=value;return;
     }
-    if(n->kind==BAL_N_SHOW){AstValue v=eval(child_at(n,0));if(!ast_runtime_error){if(v.is_array&&v.array){printf("[");for(int i=0;i<v.array->count;i++){if(i)printf(", ");printf("%s",v.array->items[i].text);}printf("]\n");}else printf("%s\n",v.text);}return;}
+    if(n->kind==BAL_N_SHOW){AstValue v=eval(child_at(n,0));if(!ast_runtime_error){
+        if(v.is_array&&v.array){printf("[");for(int i=0;i<v.array->count;i++){if(i)printf(", ");printf("%s",v.array->items[i].text);}printf("]\n");}
+        else if(v.is_map&&v.map){printf("{");for(int i=0;i<v.map->count;i++){if(i)printf(", ");printf("%s: %s",v.map->items[i].key,v.map->items[i].value.text);}printf("}\n");}
+        else printf("%s\n",v.text);
+    }return;}
     if(n->kind==BAL_N_RETURN){if(ast_call_depth==0){bal_runtime_error("return is only valid inside a function.\n");ast_runtime_error=1;return;}ast_return_value=eval(child_at(n,0));if(!ast_runtime_error)ast_returning=1;return;}
     if(n->kind==BAL_N_BREAK||n->kind==BAL_N_CONTINUE){if(ast_loop_depth<=0){bal_runtime_error("%s is only valid inside a loop.\n",n->kind==BAL_N_BREAK?"break":"continue");ast_runtime_error=1;return;}if(n->kind==BAL_N_BREAK)ast_breaking=1;else ast_continuing=1;return;}
     if(n->kind==BAL_N_IF){AstValue c=eval(child_at(n,0));if(ast_runtime_error)return;if(!c.is_string&&c.number!=0)execute(child_at(n,1));else if(child_at(n,2))execute(child_at(n,2));return;}
