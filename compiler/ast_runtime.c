@@ -82,9 +82,9 @@ static int object_property_index(AstObject *object, const char *name) {
 static int object_property_set(AstObject *object, const char *name, AstValue value) {
     int i=object_property_index(object,name);
     if(i<0) {
-        if(object->property_count>=128){bal_runtime_error("object property limit exceeded.\\n");ast_runtime_error=1;return 0;}
+        if(object->property_count>=128){bal_runtime_error("object property limit exceeded.\n");ast_runtime_error=1;return 0;}
         AstProperty *items=realloc(object->properties,(size_t)(object->property_count+1)*sizeof(AstProperty));
-        if(!items){bal_runtime_error("out of memory adding object property.\\n");ast_runtime_error=1;return 0;}
+        if(!items){bal_runtime_error("out of memory adding object property.\n");ast_runtime_error=1;return 0;}
         object->properties=items;i=object->property_count++;
         snprintf(object->properties[i].name,sizeof(object->properties[i].name),"%s",name);
     }
@@ -538,9 +538,9 @@ static AstValue eval(BalAstNode *n) {
     if(n->kind==BAL_N_MEMBER){
         AstValue base=eval(child_at(n,0));char property[100];token_text(child_at(n,1)->token,property,sizeof(property));
         if(ast_runtime_error)return number_value(0);
-        if(!base.is_object||!base.object){bal_runtime_error("property access requires an object.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!base.is_object||!base.object){bal_runtime_error("property access requires an object.\n");ast_runtime_error=1;return number_value(0);}
         int index=object_property_index(base.object,property);
-        if(index<0){bal_runtime_error("object '%s' has no property '%s'.\\n",base.object->class_name,property);ast_runtime_error=1;return number_value(0);}
+        if(index<0){bal_runtime_error("object '%s' has no property '%s'.\n",base.object->class_name,property);ast_runtime_error=1;return number_value(0);}
         return base.object->properties[index].value;
     }
     if(n->kind==BAL_N_INDEX){
@@ -656,7 +656,7 @@ static void execute(BalAstNode *n) {
         BalAstNode *target=child_at(n,0);AstValue base=eval(child_at(target,0));
         char property[100];token_text(child_at(target,1)->token,property,sizeof(property));
         if(ast_runtime_error)return;
-        if(!base.is_object||!base.object){bal_runtime_error("property assignment requires an object.\\n");ast_runtime_error=1;return;}
+        if(!base.is_object||!base.object){bal_runtime_error("property assignment requires an object.\n");ast_runtime_error=1;return;}
         AstValue value=eval(child_at(n,1));if(!ast_runtime_error)object_property_set(base.object,property,value);return;
     }
     if(n->kind==BAL_N_INDEX_ASSIGN){
