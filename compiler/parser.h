@@ -1,0 +1,9 @@
+#ifndef BAL_PARSER_H
+#define BAL_PARSER_H
+#include "lexer.h"
+typedef enum { BAL_N_PROGRAM, BAL_N_BLOCK, BAL_N_LET, BAL_N_ASSIGN, BAL_N_SHOW, BAL_N_IF, BAL_N_WHILE, BAL_N_FUNCTION, BAL_N_RETURN, BAL_N_BINARY, BAL_N_UNARY, BAL_N_NUMBER, BAL_N_STRING, BAL_N_IDENTIFIER, BAL_N_CALL, BAL_N_ARGUMENTS, BAL_N_PARAMETERS } BalNodeKind;
+typedef struct BalAstNode { BalNodeKind kind; BalToken token; struct BalAstNode *child; struct BalAstNode *next; } BalAstNode;
+typedef struct { int line; int column; char message[192]; } BalParseError;
+int bal_parse(const BalTokenList *tokens, BalAstNode **root, BalParseError *error);
+void bal_ast_free(BalAstNode *node);
+#endif
