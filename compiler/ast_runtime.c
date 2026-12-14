@@ -199,16 +199,26 @@ static AstValue string_split(const char *text, const char *separator) {
     return result;
 }
 
+static AstValue invoke_ast_callable(BalAstNode *params,BalAstNode *body,BalAstNode *args,const char *name,AstObject *receiver,int require_return){
+ AstValue values[32];int argc=0;for(BalAstNode*a=args?args->child:NULL;a;a=a->next){if(argc>=32){bal_runtime_error("too many arguments for '%s'.\\n",name);ast_runtime_error=1;return number_value(0);}values[argc++]=eval(a);if(ast_runtime_error)return number_value(0);}
+ int expected=0;for(BalAstNode*p=params?params->child:NULL;p;p=p->next)expected++;
+ if(argc!=expected){bal_runtime_error("'%s' expects %d arguments, got %d.\\n",name,expected,argc);ast_runtime_error=1;return number_value(0);}
+ if(ast_call_depth>=AST_MAX_CALL_DEPTH){bal_runtime_error("maximum function call depth exceeded.\\n");ast_runtime_error=1;return number_value(0);}
+ AstVariable saved[AST_MAX_VARS];int saved_count=ast_var_count;memcpy(saved,ast_vars,sizeof(ast_vars));
+ int was_returning=ast_returning;AstValue previous_return=ast_return_value;int saved_loop_depth=ast_loop_depth;
+ ast_loop_depth=0;ast_breaking=ast_continuing=0;ast_returning=0;ast_return_value=number_value(0);ast_call_depth++;
+ if(receiver){AstValue self;memset(&self,0,sizeof(self));self.is_object=1;self.object=receiver;snprintf(self.text,sizeof(self.text),"<%s object #%lu>",receiver->class_name,receiver->id);variable_set("this",self);}
+ int index=0;for(BalAstNode*p=params?params->child:NULL;p;p=p->next){char param[100];token_text(p->token,param,sizeof(param));variable_set(param,values[index++]);}
+ execute(body);AstValue result=ast_return_value;int returned=ast_returning;ast_call_depth--;
+ memcpy(ast_vars,saved,sizeof(ast_vars));ast_var_count=saved_count;ast_returning=was_returning;ast_return_value=previous_return;ast_loop_depth=saved_loop_depth;ast_breaking=ast_continuing=0;
+ if(ast_runtime_error)return number_value(0);if(require_return&&!returned){bal_runtime_error("function '%s' finished without returning a value.\\n",name);ast_runtime_error=1;return number_value(0);}return returned?result:number_value(0);
+}
+static BalAstNode *class_method(AstClass *klass,const char *name){for(BalAstNode*m=klass&&klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0)return m;}return NULL;}
 static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
     int class_id = class_index(name);
     if (class_id >= 0) {
-        if (args && args->child) {
-            bal_runtime_error("class '%s' currently accepts no constructor arguments.\n", name);
-            ast_runtime_error = 1;
-            return number_value(0);
-        }
         if (ast_object_count >= AST_MAX_OBJECTS) {
             bal_runtime_error("object limit exceeded.\n");
             ast_runtime_error = 1;
@@ -230,6 +240,9 @@ static AstValue eval_call(BalAstNode *n) {
                 if(ast_runtime_error||!object_property_set(object,property_name,initial)){free(object->properties);free(object);return number_value(0);}
             }
         }
+        BalAstNode *initializer=class_method(&ast_classes[class_id],"init");
+        if(initializer){(void)invoke_ast_callable(child_at(initializer,1),child_at(initializer,2),args,"constructor",object,0);if(ast_runtime_error){free(object->properties);free(object);return number_value(0);}}
+        else if(args&&args->child){bal_runtime_error("class '%s' has no init() constructor but arguments were provided.\\n",name);ast_runtime_error=1;free(object->properties);free(object);return number_value(0);}
         AstValue result; memset(&result, 0, sizeof(result));
         result.is_object = 1; result.object = object;
         snprintf(result.text, sizeof(result.text), "<%s object #%lu>", object->class_name, object->id);
@@ -493,32 +506,7 @@ static AstValue eval_call(BalAstNode *n) {
     int fi=-1;
     for(int i=0;i<ast_function_count;i++) if(strcmp(ast_functions[i].name,name)==0){fi=i;break;}
     if(fi<0){bal_runtime_error("unknown function '%s'.\n",name);ast_runtime_error=1;return number_value(0);}
-    AstValue values[32]; int argc=0;
-    for(BalAstNode *a=args?args->child:NULL;a;a=a->next) {
-        if(argc>=32){bal_runtime_error("too many function arguments.\n");ast_runtime_error=1;return number_value(0);}
-        values[argc++]=eval(a);
-    }
-    int expected=0; for(BalAstNode*p=ast_functions[fi].params->child;p;p=p->next) expected++;
-    if(argc!=expected){bal_runtime_error("function '%s' expects %d arguments, got %d.\n",name,expected,argc);ast_runtime_error=1;return number_value(0);}
-    if(ast_call_depth>=AST_MAX_CALL_DEPTH){bal_runtime_error("maximum function call depth exceeded.\n");ast_runtime_error=1;return number_value(0);}
-    AstVariable saved[AST_MAX_VARS]; int saved_count=ast_var_count;
-    memcpy(saved,ast_vars,sizeof(ast_vars));
-    int was_returning=ast_returning; AstValue previous_return=ast_return_value;
-    int saved_loop_depth=ast_loop_depth; ast_loop_depth=0; ast_breaking=ast_continuing=0;
-    ast_returning=0; ast_return_value=number_value(0); ast_call_depth++;
-    int index=0;
-    for(BalAstNode*p=ast_functions[fi].params->child;p;p=p->next) {
-        char param[100]; token_text(p->token,param,sizeof(param)); variable_set(param,values[index++]);
-    }
-    execute(ast_functions[fi].body);
-    AstValue result=ast_return_value;
-    int returned=ast_returning;
-    ast_call_depth--;
-    memcpy(ast_vars,saved,sizeof(ast_vars)); ast_var_count=saved_count;
-    ast_returning=was_returning; ast_return_value=previous_return;
-    ast_loop_depth=saved_loop_depth; ast_breaking=ast_continuing=0;
-    if(!returned){bal_runtime_error("function '%s' finished without returning a value.\n",name);ast_runtime_error=1;return number_value(0);}
-    return result;
+    return invoke_ast_callable(ast_functions[fi].params,ast_functions[fi].body,args,name,NULL,1);
 }
 static AstValue eval(BalAstNode *n) {
     if(!n || ast_runtime_error) return number_value(0);
@@ -534,6 +522,14 @@ static AstValue eval(BalAstNode *n) {
             v.array->items=items; v.array->items[v.array->count++]=item;
         }
         snprintf(v.text,sizeof(v.text),"<array:%d>",v.array->count); return v;
+    }
+    if(n->kind==BAL_N_METHOD_CALL){
+        AstValue receiver=eval(child_at(n,0));char method_name[100];token_text(child_at(n,1)->token,method_name,sizeof(method_name));
+        if(ast_runtime_error)return number_value(0);
+        if(!receiver.is_object||!receiver.object){bal_runtime_error("method call requires an object receiver.\\n");ast_runtime_error=1;return number_value(0);}
+        int ci=class_index(receiver.object->class_name);BalAstNode *method=ci>=0?class_method(&ast_classes[ci],method_name):NULL;
+        if(!method){bal_runtime_error("class '%s' has no method '%s'.\\n",receiver.object->class_name,method_name);ast_runtime_error=1;return number_value(0);}
+        return invoke_ast_callable(child_at(method,1),child_at(method,2),child_at(n,2),method_name,receiver.object,0);
     }
     if(n->kind==BAL_N_MEMBER){
         AstValue base=eval(child_at(n,0));char property[100];token_text(child_at(n,1)->token,property,sizeof(property));
