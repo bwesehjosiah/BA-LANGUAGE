@@ -12,6 +12,7 @@
 #include <ctype.h>
 #include "lexer.c"
 #include "parser.c"
+#include "ast_runtime.c"
 
 #define MAX_VARS 200
 #define MAX_LINES 2000
@@ -745,15 +746,12 @@ void run_file(const char *filename) {
         free(lines);
         return;
     }
+    /* Execute the parsed AST while token lexemes still reference source. */
+    bal_execute_ast(ast);
     bal_ast_free(ast);
     bal_tokens_free(&tokens);
     free(source);
-
-    active_lines = lines;
-    register_functions(lines, count);
-    execute_range(lines, 0, count);
     free(lines);
-    active_lines = NULL;
 }
 
 /* Main */
