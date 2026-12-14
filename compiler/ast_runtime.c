@@ -519,12 +519,12 @@ static int bal_register_ast_classes(BalAstNode *root) {
         token_text(name_node->token, name, sizeof(name));
         for (int i = 0; i < ast_class_count; i++) {
             if (strcmp(ast_classes[i].name, name) == 0) {
-                bal_runtime_error("duplicate class '%s'.\\n", name);
+                bal_runtime_error("duplicate class '%s'.\n", name);
                 return 0;
             }
         }
         if (ast_class_count >= AST_MAX_CLASSES) {
-            bal_runtime_error("class limit exceeded.\\n");
+            bal_runtime_error("class limit exceeded.\n");
             return 0;
         }
         snprintf(ast_classes[ast_class_count].name, sizeof(ast_classes[ast_class_count].name), "%s", name);
