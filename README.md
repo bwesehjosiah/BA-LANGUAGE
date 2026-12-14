@@ -20,7 +20,27 @@ The early C interpreter currently supports:
 - Function calls inside expressions, including nested calls
 - Local function variables and parameters restored after a function call
 
-The AST runtime currently executes numeric expressions and comparisons, string literals and values, variables, assignments, branches, loops, function calls, and returns. The interactive prompt now uses the same lexer, parser, and AST runtime as source files. REPL variables persist between submissions, and multiline function and control-flow blocks are accepted. Collections, modules, imports, and a complete standard library remain future work.
+The AST runtime currently executes numeric expressions and comparisons, string literals and values, variables, assignments, branches, loops, function calls, and returns. The interactive prompt now uses the same lexer, parser, and AST runtime as source files. REPL variables persist between submissions, and multiline function and control-flow blocks are accepted. Quoted file imports are implemented experimentally with `import "path/to/module.bal"`. Imported functions are available in the same runtime.
+
+## Modules
+
+Reusable functions can live in a separate `.bal` file:
+
+```bal
+# modules/math.bal
+function square(value) {
+    return value * value
+}
+```
+
+Import that file from another BAL program:
+
+```bal
+import "modules/math.bal"
+show(square(9))
+```
+
+The current loader supports nested imports, duplicate-load protection, and module files up to 1 MB. Paths are resolved from the process working directory. Namespaces, selective imports/exports, and package management are not implemented yet.
 
 ## Example
 
