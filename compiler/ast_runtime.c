@@ -21,6 +21,7 @@ static int ast_returning;
 static AstValue ast_return_value;
 static int ast_call_depth;
 static int ast_runtime_error;
+static int ast_breaking, ast_continuing, ast_loop_depth;
 
 static BalAstNode *child_at(BalAstNode *n, int index) {
     BalAstNode *c = n ? n->child : NULL;
@@ -96,6 +97,7 @@ static AstValue eval_call(BalAstNode *n) {
     AstVariable saved[AST_MAX_VARS]; int saved_count=ast_var_count;
     memcpy(saved,ast_vars,sizeof(ast_vars));
     int was_returning=ast_returning; AstValue previous_return=ast_return_value;
+    int saved_loop_depth=ast_loop_depth; ast_loop_depth=0; ast_breaking=ast_continuing=0;
     ast_returning=0; ast_return_value=number_value(0); ast_call_depth++;
     int index=0;
     for(BalAstNode*p=ast_functions[fi].params->child;p;p=p->next) {
@@ -107,6 +109,7 @@ static AstValue eval_call(BalAstNode *n) {
     ast_call_depth--;
     memcpy(ast_vars,saved,sizeof(ast_vars)); ast_var_count=saved_count;
     ast_returning=was_returning; ast_return_value=previous_return;
+    ast_loop_depth=saved_loop_depth; ast_breaking=ast_continuing=0;
     if(!returned){fprintf(stderr,"BAL Runtime Error: function '%s' finished without returning a value.\n",name);ast_runtime_error=1;return number_value(0);}
     return result;
 }
@@ -155,7 +158,7 @@ static AstValue eval(BalAstNode *n) {
     fprintf(stderr,"BAL Runtime Error: invalid expression node.\n");ast_runtime_error=1;return number_value(0);
 }
 static void execute(BalAstNode *n) {
-    if(!n||ast_runtime_error||ast_returning)return;
+    if(!n||ast_runtime_error||ast_returning||ast_breaking||ast_continuing)return;
     if(n->kind==BAL_N_PROGRAM||n->kind==BAL_N_BLOCK){for(BalAstNode*s=n->child;s&&!ast_runtime_error&&!ast_returning;s=s->next)execute(s);return;}
     if(n->kind==BAL_N_FUNCTION)return;
     if(n->kind==BAL_N_EXPRESSION){(void)eval(child_at(n,0));return;}
@@ -181,8 +184,9 @@ static void execute(BalAstNode *n) {
     }
     if(n->kind==BAL_N_SHOW){AstValue v=eval(child_at(n,0));if(!ast_runtime_error){if(v.is_array&&v.array){printf("[");for(int i=0;i<v.array->count;i++){if(i)printf(", ");printf("%s",v.array->items[i].text);}printf("]\n");}else printf("%s\n",v.text);}return;}
     if(n->kind==BAL_N_RETURN){if(ast_call_depth==0){fprintf(stderr,"BAL Runtime Error: return is only valid inside a function.\n");ast_runtime_error=1;return;}ast_return_value=eval(child_at(n,0));if(!ast_runtime_error)ast_returning=1;return;}
+    if(n->kind==BAL_N_BREAK||n->kind==BAL_N_CONTINUE){if(ast_loop_depth<=0){fprintf(stderr,"BAL Runtime Error: %s is only valid inside a loop.\\n",n->kind==BAL_N_BREAK?"break":"continue");ast_runtime_error=1;return;}if(n->kind==BAL_N_BREAK)ast_breaking=1;else ast_continuing=1;return;}
     if(n->kind==BAL_N_IF){AstValue c=eval(child_at(n,0));if(ast_runtime_error)return;if(!c.is_string&&c.number!=0)execute(child_at(n,1));else if(child_at(n,2))execute(child_at(n,2));return;}
-    if(n->kind==BAL_N_WHILE){int iterations=0;while(!ast_runtime_error&&!ast_returning){AstValue c=eval(child_at(n,0));if(c.is_string||c.number==0)break;if(++iterations>100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\n");ast_runtime_error=1;break;}execute(child_at(n,1));}return;}
+    if(n->kind==BAL_N_WHILE){int iterations=0;ast_loop_depth++;while(!ast_runtime_error&&!ast_returning&&!ast_breaking){AstValue c=eval(child_at(n,0));if(c.is_string||c.number==0)break;if(++iterations>100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\\n");ast_runtime_error=1;break;}ast_continuing=0;execute(child_at(n,1));if(ast_continuing)ast_continuing=0;}ast_loop_depth--;ast_breaking=ast_continuing=0;return;}
     if(n->kind==BAL_N_FOR){
         BalAstNode *var_node=child_at(n,0), *iterable=child_at(n,1);
         char var_name[100]; token_text(var_node->token,var_name,sizeof(var_name));
@@ -194,19 +198,23 @@ static void execute(BalAstNode *n) {
             }
             long start=(long)first.number, end=(long)last.number, step=start<=end?1:-1;
             unsigned long iterations=0;
-            for(long value=start;!ast_runtime_error&&!ast_returning&&(step>0?value<=end:value>=end);value+=step){
+            ast_loop_depth++;
+            for(long value=start;!ast_runtime_error&&!ast_returning&&!ast_breaking&&(step>0?value<=end:value>=end);value+=step){
                 if(++iterations>100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\\n");ast_runtime_error=1;break;}
-                variable_set(var_name,number_value((double)value)); execute(child_at(n,2));
+                ast_continuing=0; variable_set(var_name,number_value((double)value)); execute(child_at(n,2)); if(ast_continuing)ast_continuing=0;
             }
+            ast_loop_depth--; ast_breaking=ast_continuing=0;
             return;
         }
         AstValue collection=eval(iterable);
         if(ast_runtime_error)return;
         if(!collection.is_array||!collection.array){fprintf(stderr,"BAL Runtime Error: for-in requires an array or numeric range.\\n");ast_runtime_error=1;return;}
-        for(int i=0;i<collection.array->count&&!ast_runtime_error&&!ast_returning;i++){
+        ast_loop_depth++;
+        for(int i=0;i<collection.array->count&&!ast_runtime_error&&!ast_returning&&!ast_breaking;i++){
             if(i>=100000){fprintf(stderr,"BAL Runtime Error: loop iteration limit exceeded.\\n");ast_runtime_error=1;break;}
-            variable_set(var_name,collection.array->items[i]); execute(child_at(n,2));
+            ast_continuing=0; variable_set(var_name,collection.array->items[i]); execute(child_at(n,2)); if(ast_continuing)ast_continuing=0;
         }
+        ast_loop_depth--; ast_breaking=ast_continuing=0;
         return;
     }
     fprintf(stderr,"BAL Runtime Error: unsupported statement node.\n");ast_runtime_error=1;
@@ -214,6 +222,7 @@ static void execute(BalAstNode *n) {
 void bal_runtime_init(void) {
     memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));
     ast_var_count=ast_function_count=ast_returning=ast_call_depth=ast_runtime_error=0;
+    ast_breaking=ast_continuing=ast_loop_depth=0;
     ast_return_value=number_value(0);
 }
 int bal_execute_ast_session(BalAstNode *root) {
