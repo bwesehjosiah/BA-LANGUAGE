@@ -87,3 +87,26 @@ GitHub Actions runs this test on pushes and pull requests to `main`.
 ## Project roadmap
 
 See [docs/LANGUAGE_DESIGN.md](docs/LANGUAGE_DESIGN.md) for the language principles, planned features, and release discipline.
+
+## Dictionaries and maps
+
+BAL v1.5 introduces mutable string-keyed maps through built-in operations:
+
+```bal
+let user = map()
+set(user, "name", "Josiah")
+set(user, "age", 20)
+show(get(user, "name"))
+show(has_key(user, "age"))
+show(keys(user))
+show(length(user))
+```
+
+- `map()` creates an empty map.
+- `set(map, key, value)` inserts or updates a value.
+- `get(map, key)` retrieves a value and reports an error for a missing key.
+- `has_key(map, key)` returns 1 when a key exists, otherwise 0.
+- `keys(map)` returns the keys as an array.
+- `length(map)` returns the number of entries.
+
+Keys are strings, and each map currently supports up to 256 entries.
