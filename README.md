@@ -20,7 +20,7 @@ The early C interpreter currently supports:
 - Function calls inside expressions, including nested calls
 - Local function variables and parameters restored after a function call
 
-The AST runtime currently executes numeric expressions and comparisons, string literals and values, variables, assignments, branches, loops, function calls, and returns. The interactive prompt still uses the older line executor and is the next migration target. Collections, modules, imports, and a complete standard library remain future work.
+The AST runtime currently executes numeric expressions and comparisons, string literals and values, variables, assignments, branches, loops, function calls, and returns. The interactive prompt now uses the same lexer, parser, and AST runtime as source files. REPL variables persist between submissions, and multiline function and control-flow blocks are accepted. Collections, modules, imports, and a complete standard library remain future work.
 
 ## Example
 
@@ -58,6 +58,8 @@ Run the current function regression test with:
 
 ```sh
 sh tests/test_functions.sh
+sh tests/test_ast_runtime.sh
+sh tests/test_repl.sh
 ```
 
 GitHub Actions runs this test on pushes and pull requests to `main`.
