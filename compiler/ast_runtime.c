@@ -626,7 +626,7 @@ static int bal_register_ast_classes(BalAstNode *root) {
                 char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));
                 AstValue initial=eval(child_at(member,1));if(ast_runtime_error)return 0;
                 AstClass *klass=&ast_classes[registered_class];int pi=static_property_index(klass,property_name);
-                if(pi<0){if(klass->static_property_count>=128){bal_runtime_error("static property limit exceeded.\\n");return 0;}pi=klass->static_property_count++;memset(&klass->static_properties[pi],0,sizeof(AstProperty));snprintf(klass->static_properties[pi].name,sizeof(AstProperty.name),"%s",property_name);}
+                if(pi<0){if(klass->static_property_count>=128){bal_runtime_error("static property limit exceeded.\\n");return 0;}pi=klass->static_property_count++;memset(&klass->static_properties[pi],0,sizeof(AstProperty));snprintf(klass->static_properties[pi].name,sizeof(klass->static_properties[pi].name),"%s",property_name);}
                 klass->static_properties[pi].value=initial;klass->static_properties[pi].is_private=member->visibility==1;klass->static_properties[pi].owner_class=registered_class;
             }
         }
