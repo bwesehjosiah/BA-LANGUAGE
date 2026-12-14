@@ -11,6 +11,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "lexer.c"
+#include "parser.c"
 
 #define MAX_VARS 200
 #define MAX_LINES 2000
@@ -734,6 +735,17 @@ void run_file(const char *filename) {
         free(lines);
         return;
     }
+    BalAstNode *ast = NULL;
+    BalParseError parse_error;
+    if (!bal_parse(&tokens, &ast, &parse_error)) {
+        printf("BAL Parser Error at %d:%d: %s\\n",
+               parse_error.line, parse_error.column, parse_error.message);
+        bal_tokens_free(&tokens);
+        free(source);
+        free(lines);
+        return;
+    }
+    bal_ast_free(ast);
     bal_tokens_free(&tokens);
     free(source);
 
