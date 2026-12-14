@@ -21,6 +21,7 @@ out="$(
     'show(count)' \
     'exit' | "$TMP"
 )"
+printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -qx '10'
 printf '%s\n' "$out" | grep -qx '15'
 printf '%s\n' "$out" | grep -qx '30'
