@@ -28,5 +28,7 @@ jobs:
         run: sh tests/test_for_loop.sh
       - name: Test numeric range loops
         run: sh tests/test_range_loop.sh
+      - name: Test break and continue
+        run: sh tests/test_loop_control.sh
       - name: Test REPL
         run: sh tests/test_repl.sh
