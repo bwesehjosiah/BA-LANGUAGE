@@ -1,13 +1,14 @@
 #!/usr/bin/env sh
 set -eu
 CC="${CC:-cc}"
+ROOT="$(pwd)"
 TMP="${TMPDIR:-/tmp}/bal-file-handling-test"
 WORK="$TMP-work"
 "$CC" -std=c11 -Wall -Wextra compiler/main.c -o "$TMP"
 rm -rf "$WORK"
 mkdir -p "$WORK"
 cd "$WORK"
-out="$("$TMP" "$OLDPWD/examples/file_handling.bal" | tail -n +5)"
+out="$("$TMP" "$ROOT/examples/file_handling.bal" | tail -n +5)"
 expected=$(printf 'BAL File Handling\nHello from BAL! - BA LANGUAGE\nFile handling completed!')
 [ "$out" = "$expected" ]
 [ "$(cat data.txt)" = "Hello from BAL! - BA LANGUAGE" ]
