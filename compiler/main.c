@@ -861,13 +861,15 @@ int main(int argc, char *argv[]) {
         }
 
         size_t n = strlen(input);
-        if (used + n + 1 >= sizeof(submission)) {
+        if (used + n + 2 >= sizeof(submission)) {
             fprintf(stderr, "BAL REPL Error: submission is too large.\n");
             used = 0; balance = 0;
             continue;
         }
-        memcpy(submission + used, input, n + 1);
-        used += n;
+        memcpy(submission + used, input, n);
+        submission[used + n] = '\n';
+        submission[used + n + 1] = '\0';
+        used += n + 1;
         balance += repl_brace_balance(input);
         if (balance < 0) {
             fprintf(stderr, "BAL REPL Error: unexpected closing brace.\n");
