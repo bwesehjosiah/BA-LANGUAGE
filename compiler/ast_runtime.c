@@ -13,7 +13,9 @@
 typedef struct AstValue AstValue;
 typedef struct { AstValue *items; int count; } AstArray;
 typedef struct AstMap AstMap;
-struct AstValue { char name[100]; char text[512]; int is_string; int is_array; int is_map; double number; AstArray *array; AstMap *map; };
+typedef struct AstObject AstObject;
+struct AstObject { char class_name[100]; unsigned long id; };
+struct AstValue { char name[100]; char text[512]; int is_string; int is_array; int is_map; int is_object; double number; AstArray *array; AstMap *map; AstObject *object; };
 typedef struct { char key[100]; AstValue value; } AstMapEntry;
 struct AstMap { AstMapEntry *items; int count; };
 typedef struct { char name[100]; AstValue value; } AstVariable;
@@ -25,8 +27,10 @@ static int ast_var_count;
 static AstFunction ast_functions[AST_MAX_FUNCTIONS];
 static int ast_function_count;
 #define AST_MAX_CLASSES 128
+#define AST_MAX_OBJECTS 1024
 static AstClass ast_classes[AST_MAX_CLASSES];
 static int ast_class_count;
+static unsigned long ast_object_count;
 static int ast_returning;
 static AstValue ast_return_value;
 static int ast_call_depth;
@@ -67,6 +71,10 @@ static AstValue number_value(double n) {
 static AstValue string_value(const char *s) {
     AstValue v; memset(&v,0,sizeof(v)); v.is_string=1;
     snprintf(v.text,sizeof(v.text),"%s",s ? s : ""); return v;
+}
+static int class_index(const char *name) {
+    for (int i = 0; i < ast_class_count; i++) if (strcmp(ast_classes[i].name, name) == 0) return i;
+    return -1;
 }
 static int variable_index(const char *name) {
     for(int i=0;i<ast_var_count;i++) if(strcmp(ast_vars[i].name,name)==0) return i;
@@ -176,6 +184,36 @@ static AstValue string_split(const char *text, const char *separator) {
 static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
+    int class_id = class_index(name);
+    if (class_id >= 0) {
+        if (args && args->child) {
+            bal_runtime_error("class '%s' currently accepts no constructor arguments.\\n", name);
+            ast_runtime_error = 1;
+            return number_value(0);
+        }
+        if (ast_object_count >= AST_MAX_OBJECTS) {
+            bal_runtime_error("object limit exceeded.\\n");
+            ast_runtime_error = 1;
+            return number_value(0);
+        }
+        AstObject *object = calloc(1, sizeof(AstObject));
+        if (!object) {
+            bal_runtime_error("out of memory creating object.\\n");
+            ast_runtime_error = 1;
+            return number_value(0);
+        }
+        snprintf(object->class_name, sizeof(object->class_name), "%s", ast_classes[class_id].name);
+        object->id = ++ast_object_count;
+        AstValue result; memset(&result, 0, sizeof(result));
+        result.is_object = 1; result.object = object;
+        snprintf(result.text, sizeof(result.text), "<%s object #%lu>", object->class_name, object->id);
+        return result;
+    }
+    if (strcmp(name, "is_object") == 0) {
+        AstValue values[1];
+        if (!builtin_collect_args(args, values, 1, name)) return number_value(0);
+        return number_value(values[0].is_object && values[0].object != NULL);
+    }
     if(strcmp(name,"map")==0) {
         if(args&&args->child){bal_runtime_error("map() expects no arguments.\n");ast_runtime_error=1;return number_value(0);}
         AstValue result; memset(&result,0,sizeof(result)); result.is_map=1; result.map=calloc(1,sizeof(AstMap));
@@ -634,6 +672,7 @@ static void execute(BalAstNode *n) {
 void bal_runtime_init(void) {
     memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));memset(ast_classes,0,sizeof(ast_classes));
     ast_var_count=ast_function_count=ast_class_count=ast_returning=ast_call_depth=ast_runtime_error=0;
+    ast_object_count=0;
     ast_breaking=ast_continuing=ast_loop_depth=0;
     ast_module_count=ast_import_depth=0;
     memset(ast_module_paths,0,sizeof(ast_module_paths));memset(ast_module_sources,0,sizeof(ast_module_sources));memset(ast_module_roots,0,sizeof(ast_module_roots));
