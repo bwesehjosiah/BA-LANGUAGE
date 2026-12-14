@@ -1,0 +1,16 @@
+# Compiled binaries
+bal
+*.o
+*.out
+
+# Temporary files
+*.tmp
+*.log
+
+# Editor files
+*.swp
+*~
+
+# Build directories
+build/
+dist/
