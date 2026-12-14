@@ -8,7 +8,7 @@ static int add_token(BalTokenList *l,BalTokenType t,const char *s,size_t n,int l
  l->items[l->count++]=(BalToken){t,s,n,ln,col};return 1;
 }
 const char *bal_token_name(BalTokenType t){
- static const char *n[]={"end of file","newline","identifier","number","string","let","show","if","else","while","for","in","function","return","+","-","*","/","=","==","!=",">",">=","<","<=","(",")","{","}",",","[","]"};
+ static const char *n[]={"end of file","newline","identifier","number","string","let","show","if","else","while","for","in","function","return","+","-","*","/","=","==","!=",">",">=","<","<=","(",")","{","}",",","[","]",".."};
  return (size_t)t<sizeof(n)/sizeof(n[0])?n[t]:"unknown token";
 }
 static BalTokenType keyword(const char *s,size_t n){
@@ -24,8 +24,9 @@ int bal_lex(const char *src,BalTokenList *out,BalLexError *e){
   if(*p=='\n'){if(!add_token(out,BAL_T_NEWLINE,p,1,ln,col))goto oom;p++;ln++;col=1;continue;}
   if(*p=='#'){while(*p&&*p!='\n'){p++;col++;}continue;}
   const char *s=p;int sc=col;BalTokenType t;
-  if(isalpha((unsigned char)*p)||*p=='_'){do{p++;col++;}while(isalnum((unsigned char)*p)||*p=='_');t=keyword(s,(size_t)(p-s));}
-  else if(isdigit((unsigned char)*p)||(*p=='.'&&isdigit((unsigned char)p[1]))){int dot=0;while(isdigit((unsigned char)*p)||(*p=='.'&&!dot)){if(*p=='.')dot=1;p++;col++;}t=BAL_T_NUMBER;}
+  if(p[0]=='.'&&p[1]=='.'){p+=2;col+=2;t=BAL_T_RANGE;}
+  else if(isalpha((unsigned char)*p)||*p=='_'){do{p++;col++;}while(isalnum((unsigned char)*p)||*p=='_');t=keyword(s,(size_t)(p-s));}
+  else if(isdigit((unsigned char)*p)||(*p=='.'&&isdigit((unsigned char)p[1]))){int dot=0;while(isdigit((unsigned char)*p)||(*p=='.'&&!dot&&p[1]!='.')){if(*p=='.')dot=1;p++;col++;}t=BAL_T_NUMBER;}
   else if(*p=='"'||*p=='\''){char q=*p++;col++;int closed=0;while(*p){if(*p=='\\'&&p[1]){p+=2;col+=2;continue;}if(*p==q){p++;col++;closed=1;break;}if(*p=='\n')break;p++;col++;}if(!closed){if(e){e->line=ln;e->column=sc;strcpy(e->message,"unterminated string literal");}bal_tokens_free(out);return 0;}t=BAL_T_STRING;}
   else{switch(*p){
    case '+':t=BAL_T_PLUS;break;case '-':t=BAL_T_MINUS;break;case '*':t=BAL_T_STAR;break;case '/':t=BAL_T_SLASH;break;
