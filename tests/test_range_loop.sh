@@ -3,7 +3,7 @@ set -eu
 CC="${CC:-cc}"
 TMP="${TMPDIR:-/tmp}/bal-range-loop-test"
 "$CC" -std=c11 -Wall -Wextra compiler/main.c -o "$TMP"
-out="$("$TMP" examples/range_loop.bal)"
+out="$("$TMP" examples/range_loop.bal | tail -n +5)"
 printf '%s\n' "$out"
 printf '%s\n' "$out" | grep -Fqx 'Ascending range'
 printf '%s\n' "$out" | grep -Fqx 'Descending range'
