@@ -22,7 +22,8 @@ typedef struct { char key[100]; AstValue value; } AstMapEntry;
 struct AstMap { AstMapEntry *items; int count; };
 typedef struct { char name[100]; AstValue value; } AstVariable;
 typedef struct { char name[100]; BalAstNode *params; BalAstNode *body; } AstFunction;
-typedef struct { char name[100]; char parent[100]; BalAstNode *body; AstProperty static_properties[128]; int static_property_count; } AstClass;
+typedef struct { char name[100]; BalAstNode *body; } AstInterface;
+typedef struct { char name[100]; char parent[100]; BalAstNode *body; AstProperty static_properties[128]; int static_property_count; char interfaces[16][100]; int interface_count; int is_abstract; } AstClass;
 
 static AstVariable ast_vars[AST_MAX_VARS];
 static int ast_var_count;
@@ -31,6 +32,8 @@ static int ast_function_count;
 #define AST_MAX_CLASSES 128
 #define AST_MAX_OBJECTS 1024
 static AstClass ast_classes[AST_MAX_CLASSES];
+static AstInterface ast_interfaces[AST_MAX_CLASSES];
+static int ast_interface_count;
 static int ast_class_count;
 static unsigned long ast_object_count;
 static int ast_returning;
@@ -92,6 +95,7 @@ static int object_property_set(AstObject *object, const char *name, AstValue val
     }
     object->properties[i].value=value;return 1;
 }
+static int interface_index(const char *name) { for(int i=0;i<ast_interface_count;i++)if(strcmp(ast_interfaces[i].name,name)==0)return i;return -1;}
 static int class_index(const char *name) {
     for (int i = 0; i < ast_class_count; i++) if (strcmp(ast_classes[i].name, name) == 0) return i;
     return -1;
@@ -217,7 +221,7 @@ static AstValue invoke_ast_callable(BalAstNode *params,BalAstNode *body,BalAstNo
 }
 static BalAstNode *class_method_from(int class_id,const char *name,int *owner){
  while(class_id>=0){AstClass *klass=&ast_classes[class_id];
-  for(BalAstNode*m=klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION&&!m->is_static){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0){if(owner)*owner=class_id;return m;}}
+  for(BalAstNode*m=klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION&&!m->is_static&&!m->is_abstract){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0){if(owner)*owner=class_id;return m;}}
   class_id=klass->parent[0]?class_index(klass->parent):-1;
  }
  return NULL;
@@ -232,6 +236,7 @@ static AstValue eval_call(BalAstNode *n) {
     char name[100]; token_text(name_node->token,name,sizeof(name));
     int class_id = class_index(name);
     if (class_id >= 0) {
+        if(ast_classes[class_id].is_abstract){bal_runtime_error("cannot instantiate abstract class '%s'.\\n",name);ast_runtime_error=1;return number_value(0);}
         if (ast_object_count >= AST_MAX_OBJECTS) {
             bal_runtime_error("object limit exceeded.\n");
             ast_runtime_error = 1;
@@ -592,13 +597,22 @@ static int bal_register_ast_functions(BalAstNode *root) {
     return 1;
 }
 static int bal_register_ast_classes(BalAstNode *root) {
+    for(BalAstNode *n=root?root->child:NULL;n;n=n->next) if(n->kind==BAL_N_INTERFACE){
+        char name[100];token_text(child_at(n,0)->token,name,sizeof(name));
+        if(interface_index(name)>=0){bal_runtime_error("duplicate interface '%s'.\\n",name);return 0;}
+        if(ast_interface_count>=AST_MAX_CLASSES){bal_runtime_error("interface limit exceeded.\\n");return 0;}
+        ast_interfaces[ast_interface_count].body=child_at(n,1);
+        snprintf(ast_interfaces[ast_interface_count++].name,100,"%s",name);
+        for(BalAstNode *m=child_at(n,1)->child;m;m=m->next)if(m->kind!=BAL_N_FUNCTION){bal_runtime_error("interfaces may only declare methods.\\n");return 0;}
+    }
     for (BalAstNode *n = root ? root->child : NULL; n; n = n->next) {
         if (n->kind != BAL_N_CLASS) continue;
         BalAstNode *name_node = child_at(n, 0);
         BalAstNode *second = child_at(n, 1);
         int has_parent = second && second->kind != BAL_N_BLOCK;
         BalAstNode *parent_node = has_parent ? second : NULL;
-        BalAstNode *body = has_parent ? child_at(n, 2) : second;
+        BalAstNode *interfaces_node=child_at(n,2);
+        BalAstNode *body = child_at(n,3);
         char name[100];
         token_text(name_node->token, name, sizeof(name));
         char parent[100] = "";
@@ -618,6 +632,8 @@ static int bal_register_ast_classes(BalAstNode *root) {
         }
         snprintf(ast_classes[ast_class_count].name, sizeof(ast_classes[ast_class_count].name), "%s", name);
         snprintf(ast_classes[ast_class_count].parent, sizeof(ast_classes[ast_class_count].parent), "%s", parent);
+        ast_classes[ast_class_count].is_abstract=n->is_abstract;
+        for(BalAstNode *it=interfaces_node?interfaces_node->child:NULL;it;it=it->next){char iname[100];token_text(it->token,iname,sizeof(iname));if(interface_index(iname)<0){bal_runtime_error("unknown interface '%s'.\\n",iname);return 0;}if(ast_classes[ast_class_count].interface_count>=16){bal_runtime_error("class interface limit exceeded.\\n");return 0;}snprintf(ast_classes[ast_class_count].interfaces[ast_classes[ast_class_count].interface_count++],100,"%s",iname);}
         for(BalAstNode *member=body?body->child:NULL;member;member=member->next)if((member->visibility||member->is_static)&&(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION)){bal_runtime_error("visibility modifier only applies to class fields and methods.\\n");return 0;}
         ast_classes[ast_class_count].body = body;
         int registered_class=ast_class_count++;
@@ -630,6 +646,21 @@ static int bal_register_ast_classes(BalAstNode *root) {
                 klass->static_properties[pi].value=initial;klass->static_properties[pi].is_private=member->visibility==1;klass->static_properties[pi].owner_class=registered_class;
             }
         }
+    }
+    for(int ci=0;ci<ast_class_count;ci++)if(!ast_classes[ci].is_abstract){
+        for(int ai=0;ai<ast_classes[ci].interface_count;ai++){
+            int ii=interface_index(ast_classes[ci].interfaces[ai]);BalAstNode *ib=ast_interfaces[ii].body;
+            for(BalAstNode *req=ib?ib->child:NULL;req;req=req->next){
+                char mn[100];token_text(child_at(req,0)->token,mn,sizeof(mn));BalAstNode *impl=class_method_from(ci,mn,NULL);
+                int need=0,have=0;for(BalAstNode *p=child_at(req,1)->child;p;p=p->next)need++;
+                if(impl)for(BalAstNode *p=child_at(impl,1)->child;p;p=p->next)have++;
+                if(!impl||need!=have){bal_runtime_error("class '%s' does not implement interface method '%s'.\\n",ast_classes[ci].name,mn);return 0;}
+            }
+        }
+        for(int owner=ci;owner>=0;owner=ast_classes[owner].parent[0]?class_index(ast_classes[owner].parent):-1)
+            for(BalAstNode *m=ast_classes[owner].body?ast_classes[owner].body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION&&m->is_abstract){
+                char mn[100];token_text(child_at(m,0)->token,mn,sizeof(mn));if(!class_method_from(ci,mn,NULL)){bal_runtime_error("class '%s' does not implement abstract method '%s'.\\n",ast_classes[ci].name,mn);return 0;}
+            }
     }
     return 1;
 }
@@ -742,8 +773,8 @@ static void execute(BalAstNode *n) {
     bal_runtime_error("unsupported statement node.\n");ast_runtime_error=1;
 }
 void bal_runtime_init(void) {
-    memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));memset(ast_classes,0,sizeof(ast_classes));
-    ast_var_count=ast_function_count=ast_class_count=ast_returning=ast_call_depth=ast_runtime_error=0;
+    memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));memset(ast_classes,0,sizeof(ast_classes));memset(ast_interfaces,0,sizeof(ast_interfaces));
+    ast_var_count=ast_function_count=ast_class_count=ast_interface_count=ast_returning=ast_call_depth=ast_runtime_error=0;
     ast_object_count=0;ast_super_class_index=-1;ast_current_class_index=-1;
     ast_breaking=ast_continuing=ast_loop_depth=0;
     ast_module_count=ast_import_depth=0;
