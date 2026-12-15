@@ -5,6 +5,74 @@
 #include <errno.h>
 #include <ctype.h>
 #include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/*
+ * BAL values are copied by value and may share arrays, maps, and objects.
+ * Track runtime allocations centrally and release them at session shutdown.
+ */
+typedef union RuntimeAllocation RuntimeAllocation;
+union RuntimeAllocation {
+    struct { RuntimeAllocation *next; size_t size; } info;
+    max_align_t alignment;
+};
+static RuntimeAllocation *runtime_allocations;
+
+static void *runtime_malloc(size_t size) {
+    if (size > SIZE_MAX - sizeof(RuntimeAllocation)) return NULL;
+    if (size == 0) size = 1;
+    RuntimeAllocation *block = malloc(sizeof(*block) + size);
+    if (!block) return NULL;
+    block->info.size = size;
+    block->info.next = runtime_allocations;
+    runtime_allocations = block;
+    return (void *)(block + 1);
+}
+static void *runtime_calloc(size_t count, size_t size) {
+    if (size && count > SIZE_MAX / size) return NULL;
+    size_t total = count * size;
+    void *memory = runtime_malloc(total);
+    if (memory) memset(memory, 0, total);
+    return memory;
+}
+static void runtime_free(void *memory) {
+    if (!memory) return;
+    RuntimeAllocation **link = &runtime_allocations;
+    while (*link) {
+        RuntimeAllocation *block = *link;
+        if ((void *)(block + 1) == memory) {
+            *link = block->info.next;
+            free(block);
+            return;
+        }
+        link = &block->info.next;
+    }
+}
+static void *runtime_realloc(void *memory, size_t size) {
+    if (!memory) return runtime_malloc(size);
+    if (!size) { runtime_free(memory); return NULL; }
+    RuntimeAllocation *block = runtime_allocations;
+    while (block && (void *)(block + 1) != memory) block = block->info.next;
+    if (!block || size > SIZE_MAX - sizeof(RuntimeAllocation)) return NULL;
+    void *replacement = runtime_malloc(size);
+    if (!replacement) return NULL;
+    memcpy(replacement, memory, block->info.size < size ? block->info.size : size);
+    runtime_free(memory);
+    return replacement;
+}
+static void runtime_release_all(void) {
+    while (runtime_allocations) {
+        RuntimeAllocation *next = runtime_allocations->info.next;
+        free(runtime_allocations);
+        runtime_allocations = next;
+    }
+}
+#define malloc runtime_malloc
+#define calloc runtime_calloc
+#define realloc runtime_realloc
+#define free runtime_free
+
 
 #define AST_MAX_VARS 256
 #define AST_MAX_FUNCTIONS 128
@@ -773,7 +841,35 @@ static void execute(BalAstNode *n) {
     }
     bal_runtime_error("unsupported statement node.\n");ast_runtime_error=1;
 }
+void bal_runtime_shutdown(void) {
+    /* Module ASTs belong to the parser allocator, not the runtime arena. */
+    for (int i = 0; i < ast_module_count; i++) {
+        if (ast_module_roots[i]) bal_ast_free(ast_module_roots[i]);
+        ast_module_roots[i] = NULL;
+        if (ast_module_paths[i]) free(ast_module_paths[i]);
+        if (ast_module_sources[i]) free(ast_module_sources[i]);
+        ast_module_paths[i] = NULL;
+        ast_module_sources[i] = NULL;
+    }
+    ast_module_count = 0;
+    ast_import_depth = 0;
+    runtime_release_all();
+
+    memset(ast_vars, 0, sizeof(ast_vars));
+    memset(ast_functions, 0, sizeof(ast_functions));
+    memset(ast_classes, 0, sizeof(ast_classes));
+    memset(ast_interfaces, 0, sizeof(ast_interfaces));
+    ast_var_count = ast_function_count = ast_class_count = ast_interface_count = 0;
+    ast_object_count = 0;
+    ast_returning = ast_call_depth = ast_runtime_error = 0;
+    ast_super_class_index = ast_current_class_index = -1;
+    ast_breaking = ast_continuing = ast_loop_depth = 0;
+    ast_error_message[0] = '\0';
+    ast_return_value = number_value(0);
+}
+
 void bal_runtime_init(void) {
+    bal_runtime_shutdown();
     memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));memset(ast_classes,0,sizeof(ast_classes));memset(ast_interfaces,0,sizeof(ast_interfaces));
     ast_var_count=ast_function_count=ast_class_count=ast_interface_count=ast_returning=ast_call_depth=ast_runtime_error=0;
     ast_object_count=0;ast_super_class_index=-1;ast_current_class_index=-1;
