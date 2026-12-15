@@ -8,11 +8,11 @@ static int add_token(BalTokenList *l,BalTokenType t,const char *s,size_t n,int l
  l->items[l->count++]=(BalToken){t,s,n,ln,col};return 1;
 }
 const char *bal_token_name(BalTokenType t){
- static const char *n[]={"end of file","newline","identifier","number","string","let","show","if","else","while","for","in","function","return","+","-","*","/","=","==","!=",">",">=","<","<=","(",")","{","}",",","[","]","..","break","continue","try","catch","import","class",".","public","private","static"};
+ static const char *n[]={"end of file","newline","identifier","number","string","let","show","if","else","while","for","in","function","return","+","-","*","/","=","==","!=",">",">=","<","<=","(",")","{","}",",","[","]","..","break","continue","try","catch","import","class",".","public","private","static","interface","abstract","implements"};
  return (size_t)t<sizeof(n)/sizeof(n[0])?n[t]:"unknown token";
 }
 static BalTokenType keyword(const char *s,size_t n){
- struct K{const char *s;BalTokenType t;};static const struct K k[]={{"let",BAL_T_LET},{"show",BAL_T_SHOW},{"if",BAL_T_IF},{"else",BAL_T_ELSE},{"while",BAL_T_WHILE},{"for",BAL_T_FOR},{"in",BAL_T_IN},{"function",BAL_T_FUNCTION},{"return",BAL_T_RETURN},{"break",BAL_T_BREAK},{"continue",BAL_T_CONTINUE},{"try",BAL_T_TRY},{"catch",BAL_T_CATCH},{"import",BAL_T_IMPORT},{"class",BAL_T_CLASS},{"public",BAL_T_PUBLIC},{"private",BAL_T_PRIVATE},{"static",BAL_T_STATIC}};
+ struct K{const char *s;BalTokenType t;};static const struct K k[]={{"let",BAL_T_LET},{"show",BAL_T_SHOW},{"if",BAL_T_IF},{"else",BAL_T_ELSE},{"while",BAL_T_WHILE},{"for",BAL_T_FOR},{"in",BAL_T_IN},{"function",BAL_T_FUNCTION},{"return",BAL_T_RETURN},{"break",BAL_T_BREAK},{"continue",BAL_T_CONTINUE},{"try",BAL_T_TRY},{"catch",BAL_T_CATCH},{"import",BAL_T_IMPORT},{"class",BAL_T_CLASS},{"public",BAL_T_PUBLIC},{"private",BAL_T_PRIVATE},{"static",BAL_T_STATIC},{"interface",BAL_T_INTERFACE},{"abstract",BAL_T_ABSTRACT},{"implements",BAL_T_IMPLEMENTS}};
  for(size_t i=0;i<sizeof(k)/sizeof(k[0]);i++)if(strlen(k[i].s)==n&&!strncmp(s,k[i].s,n))return k[i].t;
  return BAL_T_IDENTIFIER;
 }
