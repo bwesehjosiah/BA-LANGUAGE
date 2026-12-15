@@ -696,10 +696,13 @@ void run_file(const char *filename) {
         return;
     }
 
+    bal_runtime_init();
+
     char (*lines)[LINE_SIZE] = calloc(MAX_LINES, sizeof(*lines));
     if (!lines) {
         printf("BAL Error: Not enough memory to load source file.\n");
         fclose(file);
+        bal_runtime_shutdown();
         return;
     }
     int count = 0;
@@ -726,6 +729,7 @@ void run_file(const char *filename) {
     if (!source) {
         printf("BAL Error: Not enough memory to tokenize source.\n");
         free(lines);
+        bal_runtime_shutdown();
         return;
     }
     for (int n = 0; n < count; n++)
@@ -737,6 +741,7 @@ void run_file(const char *filename) {
                lex_error.line, lex_error.column, lex_error.message);
         free(source);
         free(lines);
+        bal_runtime_shutdown();
         return;
     }
     BalAstNode *ast = NULL;
@@ -747,10 +752,11 @@ void run_file(const char *filename) {
         bal_tokens_free(&tokens);
         free(source);
         free(lines);
+        bal_runtime_shutdown();
         return;
     }
-    /* Execute the parsed AST while token lexemes still reference source. */
-    bal_file_exit_status = bal_execute_ast(ast) ? 0 : 1;
+    /* Execute using the runtime initialized before source allocation. */
+    bal_file_exit_status = bal_execute_ast_session(ast) ? 0 : 1;
     bal_ast_free(ast);
     bal_tokens_free(&tokens);
     free(source);
