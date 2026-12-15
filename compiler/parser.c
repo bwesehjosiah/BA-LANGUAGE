@@ -76,7 +76,7 @@ static BalAstNode *parse_statement(Parser*p){
  if(take(p,BAL_T_SHOW)){n=node(BAL_N_SHOW,tok);if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after show");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after show expression");goto bad;}return n;}
  if(take(p,BAL_T_RETURN)){n=node(BAL_N_RETURN,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_IMPORT)){n=node(BAL_N_IMPORT,tok);if(!is(p,BAL_T_STRING)){fail(p,"expected a quoted module path after import");goto bad;}append(n,node(BAL_N_STRING,*cur(p)));p->pos++;return n;}
- if(is(p,BAL_T_CLASS)||is(p,BAL_T_ABSTRACT)){
+ if(is(p,BAL_T_CLASS)||(is(p,BAL_T_ABSTRACT)&&p->pos+1<p->t->count&&p->t->items[p->pos+1].type==BAL_T_CLASS)){
   int is_abstract=take(p,BAL_T_ABSTRACT);
   if(!take(p,BAL_T_CLASS)){fail(p,"expected class after abstract");goto bad;}
   n=node(BAL_N_CLASS,tok);n->is_abstract=is_abstract;
@@ -84,7 +84,7 @@ static BalAstNode *parse_statement(Parser*p){
   append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;
   BalAstNode *parent=NULL,*interfaces=node(BAL_N_INTERFACES,tok);
   if(is(p,BAL_T_IDENTIFIER)&&cur(p)->length==7&&!memcmp(cur(p)->start,"extends",7)){p->pos++;if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parent class name");goto bad;}parent=node(BAL_N_IDENTIFIER,*cur(p));p->pos++;}
-  append(n,parent?parent:node(BAL_N_INTERFACES,tok));
+  append(n,parent);
   if(take(p,BAL_T_IMPLEMENTS)){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected interface name");goto bad;}append(interfaces,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;while(take(p,BAL_T_COMMA)){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected interface name after comma");goto bad;}append(interfaces,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;}}
   append(n,interfaces);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;
  }
