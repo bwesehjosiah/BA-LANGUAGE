@@ -1,4 +1,4 @@
-name: BAL Inheritance Tests
+name: BAL Object-Oriented Tests
 
 on:
   push:
@@ -7,16 +7,16 @@ on:
     branches: [main]
 
 jobs:
-  inheritance:
+  object-oriented:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Set up C compiler
         run: sudo apt-get update && sudo apt-get install -y build-essential
-      - name: Run BAL class and access modifier tests
+      - name: Run BAL class, access modifier and static member tests
         run: sh tests/test_classes.sh
-      - name: Run BAL static member tests
-        run: sh tests/test_classes.sh
-      - name: Run BAL inheritance tests
+      - name: Run BAL inheritance and super tests
         run: sh tests/test_inheritance.sh
+      - name: Run BAL interface and abstract class tests
+        run: sh tests/test_interfaces.sh
