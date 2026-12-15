@@ -358,10 +358,11 @@ void register_functions(char lines[][LINE_SIZE], int count) {
         *close_paren = '\0';
         char params[512];
         snprintf(params, sizeof(params), "%s", trim(open_paren + 1));
-        char *part = strtok(params, ",");
+        char *saveptr = NULL;
+        char *part = strtok_r(params, ",", &saveptr);
         while (part && fn->param_count < 10) {
             snprintf(fn->params[fn->param_count++], 100, "%s", trim(part));
-            part = strtok(NULL, ",");
+            part = strtok_r(NULL, ",", &saveptr);
         }
 
         int block_end = find_block_end(lines, i, count);
