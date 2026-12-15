@@ -611,8 +611,10 @@ static int bal_register_ast_classes(BalAstNode *root) {
         BalAstNode *second = child_at(n, 1);
         int has_parent = second && second->kind == BAL_N_IDENTIFIER;
         BalAstNode *parent_node = has_parent ? second : NULL;
-        BalAstNode *interfaces_node=child_at(n,2);
-        BalAstNode *body = child_at(n,3);
+        /* append() omits NULL children, so classes without "extends" have
+           interfaces at child 1 and body at child 2. */
+        BalAstNode *interfaces_node = has_parent ? child_at(n, 2) : second;
+        BalAstNode *body = has_parent ? child_at(n, 3) : child_at(n, 2);
         char name[100];
         token_text(name_node->token, name, sizeof(name));
         char parent[100] = "";
