@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-typedef struct { const BalTokenList *t; size_t pos; BalParseError *e; int failed; } Parser;
+typedef struct { const BalTokenList *t; size_t pos; BalParseError *e; int failed; int in_interface; } Parser;
 static BalToken *cur(Parser*p){return &p->t->items[p->pos];}
 static BalToken *prev(Parser*p){return &p->t->items[p->pos?p->pos-1:0];}
 static int is(Parser*p,BalTokenType t){return cur(p)->type==t;}
@@ -76,14 +76,27 @@ static BalAstNode *parse_statement(Parser*p){
  if(take(p,BAL_T_SHOW)){n=node(BAL_N_SHOW,tok);if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after show");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after show expression");goto bad;}return n;}
  if(take(p,BAL_T_RETURN)){n=node(BAL_N_RETURN,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_IMPORT)){n=node(BAL_N_IMPORT,tok);if(!is(p,BAL_T_STRING)){fail(p,"expected a quoted module path after import");goto bad;}append(n,node(BAL_N_STRING,*cur(p)));p->pos++;return n;}
- if(take(p,BAL_T_CLASS)){n=node(BAL_N_CLASS,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected class name");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(is(p,BAL_T_IDENTIFIER)&&cur(p)->length==7&&memcmp(cur(p)->start,"extends",7)==0){p->pos++;if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parent class name after extends");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;}else append(n,NULL);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
+ if(is(p,BAL_T_CLASS)||is(p,BAL_T_ABSTRACT)){
+  int is_abstract=take(p,BAL_T_ABSTRACT);
+  if(!take(p,BAL_T_CLASS)){fail(p,"expected class after abstract");goto bad;}
+  n=node(BAL_N_CLASS,tok);n->is_abstract=is_abstract;
+  if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected class name");goto bad;}
+  append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;
+  BalAstNode *parent=NULL,*interfaces=node(BAL_N_INTERFACES,tok);
+  if(is(p,BAL_T_IDENTIFIER)&&cur(p)->length==7&&!memcmp(cur(p)->start,"extends",7)){p->pos++;if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parent class name");goto bad;}parent=node(BAL_N_IDENTIFIER,*cur(p));p->pos++;}
+  append(n,parent);
+  if(take(p,BAL_T_IMPLEMENTS)){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected interface name");goto bad;}append(interfaces,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;while(take(p,BAL_T_COMMA)){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected interface name after comma");goto bad;}append(interfaces,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;}}
+  append(n,interfaces);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;
+ }
+ if(take(p,BAL_T_INTERFACE)){n=node(BAL_N_INTERFACE,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected interface name");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;separators(p);int was=p->in_interface;p->in_interface=1;a=parse_block(p);p->in_interface=was;if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_TRY)){n=node(BAL_N_TRY_CATCH,tok);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);separators(p);if(!take(p,BAL_T_CATCH)){fail(p,"expected catch after try block");goto bad;}if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected error variable after catch");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_BREAK))return node(BAL_N_BREAK,tok);
  if(take(p,BAL_T_CONTINUE))return node(BAL_N_CONTINUE,tok);
  if(take(p,BAL_T_IF)){n=node(BAL_N_IF,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;separators(p);BalAstNode*b=parse_block(p);if(!b)goto bad;append(n,b);{size_t saved=p->pos;separators(p);if(take(p,BAL_T_ELSE)){separators(p);b=parse_block(p);if(!b)goto bad;append(n,b);}else p->pos=saved;}return n;}
  if(take(p,BAL_T_WHILE)){n=node(BAL_N_WHILE,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_FOR)){n=node(BAL_N_FOR,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected loop variable after for");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_IN)){fail(p,"expected 'in' after loop variable");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
- if(take(p,BAL_T_FUNCTION)){n=node(BAL_N_FUNCTION,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected function name");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after function name");goto bad;}BalAstNode*params=node(BAL_N_PARAMETERS,tok);if(!params)goto bad;while(!is(p,BAL_T_RIGHT_PAREN)&&!p->failed){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parameter name");break;}append(params,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_COMMA))break;}if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after parameters");bal_ast_free(params);goto bad;}append(n,params);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
+ if(take(p,BAL_T_ABSTRACT)){BalAstNode *method=parse_statement(p);if(!method||method->kind!=BAL_N_FUNCTION){fail(p,"abstract can only modify a method");bal_ast_free(method);goto bad;}method->is_abstract=1;return method;}
+ if(take(p,BAL_T_FUNCTION)){n=node(BAL_N_FUNCTION,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected function name");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after function name");goto bad;}BalAstNode*params=node(BAL_N_PARAMETERS,tok);if(!params)goto bad;while(!is(p,BAL_T_RIGHT_PAREN)&&!p->failed){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parameter name");break;}append(params,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_COMMA))break;}if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after parameters");bal_ast_free(params);goto bad;}append(n,params);separators(p);if(p->in_interface){a=node(BAL_N_BLOCK,tok);n->is_abstract=1;}else{a=parse_block(p);if(!a)goto bad;}append(n,a);return n;}
  if(is(p,BAL_T_IDENTIFIER)&&p->pos+1<p->t->count&&(p->t->items[p->pos+1].type==BAL_T_LEFT_PAREN||(p->pos+3<p->t->count&&p->t->items[p->pos+1].type==BAL_T_DOT&&p->t->items[p->pos+3].type==BAL_T_LEFT_PAREN))){
   a=parse_expr(p);if(!a)goto bad;
   n=node(BAL_N_EXPRESSION,tok);if(!n)goto bad;append(n,a);return n;
