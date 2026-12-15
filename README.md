@@ -2,289 +2,179 @@
 
 **BA LANGUAGE** is an independent, general-purpose programming language created by **Boi Achiver**.
 
-**Imagine. Code. Build. Achieve.**
+> Imagine. Code. Build. Achieve.
 
-BAL is being developed as its own language, with a consistent syntax, runtime, standard library and developer tools. It is not intended to be a wrapper around another programming language.
+BAL has its own lexer, recursive-descent parser, AST runtime, .bal source format and growing standard library. The implementation is written in C; BAL programs are written in BAL.
 
-## Current implementation
+## Build and run
 
-The early C interpreter currently supports:
+Requirements: Clang or GCC, a POSIX-compatible shell for tests, and Git.
 
-- `show(...)` output
-- `let` variable declarations
-- Numeric expressions and variable reassignment
-- `if/else` and `while` blocks
-- Comments beginning with `#`\n- A lexer that creates source-positioned tokens and rejects unterminated strings or unknown characters
-- A lexer, recursive-descent parser, and AST-driven file runtime\n- User-defined functions with up to 10 parameters
-- Numeric `return` values
-- Function calls inside expressions, including nested calls
-- Local function variables and parameters restored after a function call
+~~~sh
+git clone https://github.com/bwesehjosiah/BA-LANGUAGE.git
+cd BA-LANGUAGE
+clang -std=c11 compiler/main.c -o bal
+./bal examples/functions.bal
+~~~
 
-The AST runtime currently executes numeric expressions and comparisons, string literals and values, variables, assignments, branches, loops, function calls, and returns. The interactive prompt now uses the same lexer, parser, and AST runtime as source files. REPL variables persist between submissions, and multiline function and control-flow blocks are accepted. Quoted file imports are implemented experimentally with `import "path/to/module.bal"`. Imported functions are available in the same runtime.
+On Android, run these commands in Termux after installing clang and git.
 
-## Modules
+## Language overview
 
-Reusable functions can live in a separate `.bal` file:
+### Variables, expressions and control flow
 
-```bal
-# modules/math.bal
+~~~bal
+let price = 150
+let quantity = 3
+let total = price * quantity
+
+if total > 300 {
+    show("Large order")
+} else {
+    show("Small order")
+}
+
+let count = 0
+while count < 3 {
+    show(count)
+    count = count + 1
+}
+~~~
+
+BAL supports numeric and string values, arithmetic and comparison expressions, reassignment, arrays, mutable arrays, string-keyed maps, if/else, while, for-in, inclusive numeric ranges, break and continue.
+
+### Functions
+
+~~~bal
 function square(value) {
     return value * value
 }
-```
-
-Import that file from another BAL program:
-
-```bal
-import "modules/math.bal"
-show(square(9))
-```
-
-The current loader supports nested imports, duplicate-load protection, and module files up to 1 MB. Paths are resolved from the process working directory. Namespaces, selective imports/exports, and package management are not implemented yet.
-
-## Example
-
-```bal
-function square(number) {
-    return number * number
-}
 
 function add(left, right) {
-    let total = left + right
-    return total
+    return left + right
 }
 
-let answer = add(square(4), 3)
-show(answer)
-```
+show(add(square(4), 3))
+~~~
 
-Run it with the native interpreter/compiler:
+Functions support parameters, return values, nested calls and local variable restoration.
 
-```sh
-clang compiler/main.c -o bal
-./bal examples/functions.bal
-```
+### Arrays and maps
 
-Expected calculation output:
+~~~bal
+let scores = [10, 20, 30]
+scores[1] = 25
+push(scores, 40)
+show(pop(scores))
+show(length(scores))
 
-```text
-19
-30
-```
-
-## Tests
-
-Run the current function regression test with:
-
-```sh
-sh tests/test_functions.sh
-sh tests/test_ast_runtime.sh
-sh tests/test_repl.sh
-```
-
-GitHub Actions runs this test on pushes and pull requests to `main`.
-
-## Project roadmap
-
-See [docs/LANGUAGE_DESIGN.md](docs/LANGUAGE_DESIGN.md) for the language principles, planned features, and release discipline.
-
-## Dictionaries and maps
-
-BAL v1.5 introduces mutable string-keyed maps through built-in operations:
-
-```bal
 let user = map()
-set(user, "name", "Josiah")
-set(user, "age", 20)
+set(user, "name", "Boi Achiver")
+set(user, "level", 2)
 show(get(user, "name"))
-show(has_key(user, "age"))
 show(keys(user))
-show(length(user))
-```
+~~~
 
-- `map()` creates an empty map.
-- `set(map, key, value)` inserts or updates a value.
-- `get(map, key)` retrieves a value and reports an error for a missing key.
-- `has_key(map, key)` returns 1 when a key exists, otherwise 0.
-- `keys(map)` returns the keys as an array.
-- `length(map)` returns the number of entries.
+Map keys are strings. Current implementation safeguards include up to 256 map entries.
 
-Keys are strings, and each map currently supports up to 256 entries.
+### Standard library
 
+- Math: sqrt, pow, abs, round, floor, ceil, min, max.
+- Conversion: to_number, to_string.
+- Strings: upper, lower, trim, contains, replace, split, join.
+- Input and files: input, read_file, write_file, append_file.
+- Collections and helpers: length, push, pop, map, set, get, has_key, keys, is_object.
 
-## Object-oriented programming (v1.6 foundation)
+### Error handling and modules
 
-The lexer and parser recognize `class` declarations containing field declarations and method declarations. Objects receive independent copies of their declared field defaults, and properties can be read or updated with dot notation:
-
-```bal
-class Person {
-    let name = "Josiah"
-    let age = 20
-
-    function greet() {
-        show("Hello from a BAL class method!")
-    }
-}
-```
-
-The runtime registers class definitions before executing a program and rejects duplicate class names. Native objects can now be created with `Person()`. Each instance receives a distinct identity, and `is_object(value)` checks whether a value is an object. BAL v1.8 adds `init(...)` constructors, the `this` reference, and instance method calls such as `person.introduce()`. Constructor arguments are checked against the `init` parameter list. Each object currently supports up to 128 properties.
-
-
-## Advanced object-oriented programming (v2.0 — in progress)
-
-A class can extend a previously declared class. Child objects receive inherited fields, and child classes can call inherited methods or override them:
-
-```bal
-class Animal {
-    let name = "Unknown"
-
-    function speak() {
-        show("Animal speaks")
-    }
+~~~bal
+try {
+    let value = to_number("not a number")
+} catch problem {
+    show(problem)
 }
 
-class Dog extends Animal {
-    function bark() {
-        show("Woof!")
-    }
-}
+import "modules/math.bal"
+show(square(9))
+~~~
 
-let dog = Dog()
-dog.name = "Buddy"
-dog.speak()
-dog.bark()
-```
+Imports use quoted file paths, support nested imports and skip modules already loaded in the current runtime. Paths are currently resolved relative to the process working directory. Namespaces, selective imports/exports and package management are not implemented.
 
-Parent classes must be declared before child classes. Child fields are initialized after inherited fields. A child method with the same name overrides the inherited method. If a child does not define `init(...)`, it inherits the parent's constructor. `super.method(...)` explicitly calls the parent implementation, and `super.init(...)` can invoke a parent constructor. Multi-level inheritance is supported. Multiple inheritance, access modifiers (`private`/`public`), and static methods are not implemented yet.
+### Object-oriented programming
 
-Run the inheritance example and regression test with:
+BAL supports classes, independent object instances, fields, init constructors, this, instance methods, single inheritance, overriding, super, multi-level inheritance, public/private members, static properties and methods, interfaces, and abstract classes.
 
-```sh
-./bal examples/inheritance.bal
-sh tests/test_inheritance.sh
-```
-
-
-### Calling parent implementations with `super`
-
-Use `super.method(...)` inside an instance method to call the next implementation in the parent chain. This also works for constructors:
-
-```bal
-class Base {
-    let name = "Unknown"
-    function init(name) {
-        this.name = name
-    }
-    function speak() {
-        show("Base speaks")
-    }
-}
-
-class Child extends Base {
-    function init(name) {
-        super.init(name)
-    }
-    function speak() {
-        super.speak()
-        show("Child speaks")
-    }
-}
-
-let item = Child("Buddy")
-item.speak()
-show(item.name)
-```
-
-Run the advanced OOP example and tests:
-
-```sh
-./bal examples/advanced_oop.bal
-sh tests/test_inheritance.sh
-```
-
-
-## Access modifiers (v2.0)
-
-Class fields and methods are public by default. Use `private` to restrict a member to methods declared in the same class. A private member cannot be read, written, or called from outside its declaring class:
-
-```bal
-class BankAccount {
-    private let balance = 0
-
-    private function adjust(amount) {
-        this.balance = this.balance + amount
-    }
-
-    public function deposit(amount) {
-        this.adjust(amount)
-    }
-
-    public function get_balance() {
-        return this.balance
-    }
-}
-
-let account = BankAccount()
-account.deposit(50)
-show(account.get_balance())
-```
-
-The runtime checks private property reads/writes and private method calls. `public` explicitly documents the default visibility. Static members are a separate planned feature and are not included in this stage.
-
-
-## Static methods and properties (v2.1)
-
-Use `static` to declare class-level properties and methods. Access them through the class name without constructing an object:
-
-```bal
-class Calculator {
-    static let version = "1.0"
-
-    static function add(a, b) {
-        return a + b
-    }
-}
-
-show(Calculator.version)
-show(Calculator.add(10, 20))
-```
-
-Static properties can be updated through the class name. Static methods do not receive `this`; instance methods and static methods are called through their respective object or class. Static members also support `private` visibility.
-
-
-## Interfaces and abstract classes (v2.2)
-
-Interfaces declare required method names and parameter counts. A class uses `implements` to promise those methods; the runtime validates the contract before executing the program. Multiple interfaces can be listed with commas.
-
-```bal
+~~~bal
 interface Drawable {
     function draw()
 }
 
-class Icon implements Drawable {
-    function draw() {
-        show("Drawing icon")
-    }
-}
-```
-
-Abstract classes cannot be instantiated. They can declare abstract methods without bodies; concrete subclasses must implement every inherited abstract method.
-
-```bal
 abstract class Shape {
     abstract function area()
 }
 
-class Square extends Shape {
+class Circle extends Shape implements Drawable {
+    let radius = 5
+
+    function draw() {
+        show("Drawing circle")
+    }
+
     function area() {
         return 25
     }
 }
-```
 
-Run the example and regression test:
+let circle = Circle()
+circle.draw()
+show(circle.area())
+~~~
 
-```sh
+Interfaces currently validate required method names and parameter counts. Concrete classes must implement inherited abstract methods. Multiple inheritance is not supported.
+
+## Examples
+
+The examples/ directory contains runnable BAL programs:
+
+~~~sh
 ./bal examples/interfaces_abstract.bal
+./bal examples/advanced_oop.bal
+./bal examples/mutable_arrays.bal
+~~~
+
+## Test suite
+
+Run the regression scripts from the repository root:
+
+~~~sh
+sh tests/test_lexer.sh
+sh tests/test_parser.sh
+sh tests/test_functions.sh
+sh tests/test_ast_runtime.sh
+sh tests/test_arrays.sh
+sh tests/test_mutable_arrays.sh
+sh tests/test_for_loop.sh
+sh tests/test_range_loop.sh
+sh tests/test_loop_control.sh
+sh tests/test_math_builtins.sh
+sh tests/test_input.sh
+sh tests/test_type_conversion.sh
+sh tests/test_string_library.sh
+sh tests/test_file_handling.sh
+sh tests/test_error_handling.sh
+sh tests/test_modules.sh
+sh tests/test_repl.sh
+sh tests/test_classes.sh
+sh tests/test_inheritance.sh
 sh tests/test_interfaces.sh
-```
+~~~
+
+GitHub Actions runs regression tests on pushes and pull requests to main. Local and CI results are separate checks; consult Actions for the status of a particular commit.
+
+## Current limitations
+
+BAL is actively evolving and is not yet a stable 1.0 language specification. Some runtime structures still have fixed implementation limits. The language does not yet provide a complete static type system, logical operators, closures, package manager, formatter, linter, debugger or language server. Error messages and source-location reporting also need continued improvement. Treat undocumented behavior as subject to change.
+
+## Design and roadmap
+
+See docs/LANGUAGE_DESIGN.md for design principles, implemented capabilities, known gaps and the engineering roadmap. New features should include examples, regression tests and documentation before being treated as stable.
