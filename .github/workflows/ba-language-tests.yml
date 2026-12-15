@@ -26,6 +26,8 @@ jobs:
         run: sh tests/test_arrays.sh
       - name: Test mutable arrays
         run: sh tests/test_mutable_arrays.sh
+      - name: Test dictionaries and maps
+        run: sh tests/test_dictionaries.sh
       - name: Test for loops
         run: sh tests/test_for_loop.sh
       - name: Test numeric range loops
