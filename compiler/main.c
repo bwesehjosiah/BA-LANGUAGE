@@ -755,6 +755,7 @@ void run_file(const char *filename) {
     bal_tokens_free(&tokens);
     free(source);
     free(lines);
+    bal_runtime_shutdown();
 }
 
 /* Parse and execute one REPL submission using the persistent AST runtime. */
@@ -890,5 +891,6 @@ int main(int argc, char *argv[]) {
         bal_ast_free(repl_roots[i]);
         free(repl_sources[i]);
     }
+    bal_runtime_shutdown();
     return 0;
 }
