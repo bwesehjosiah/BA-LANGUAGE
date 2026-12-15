@@ -609,7 +609,7 @@ static int bal_register_ast_classes(BalAstNode *root) {
         if (n->kind != BAL_N_CLASS) continue;
         BalAstNode *name_node = child_at(n, 0);
         BalAstNode *second = child_at(n, 1);
-        int has_parent = second && second->kind != BAL_N_BLOCK;
+        int has_parent = second && second->kind == BAL_N_IDENTIFIER;
         BalAstNode *parent_node = has_parent ? second : NULL;
         BalAstNode *interfaces_node=child_at(n,2);
         BalAstNode *body = child_at(n,3);
