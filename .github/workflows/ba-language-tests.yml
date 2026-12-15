@@ -12,6 +12,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+      - name: Set up C compiler
+        run: sudo apt-get update && sudo apt-get install -y build-essential
       - name: Build and test lexer
         run: sh tests/test_lexer.sh
       - name: Test parser
@@ -46,3 +48,9 @@ jobs:
         run: sh tests/test_modules.sh
       - name: Test REPL
         run: sh tests/test_repl.sh
+      - name: Test classes and access modifiers
+        run: sh tests/test_classes.sh
+      - name: Test inheritance and super
+        run: sh tests/test_inheritance.sh
+      - name: Test interfaces and abstract classes
+        run: sh tests/test_interfaces.sh
