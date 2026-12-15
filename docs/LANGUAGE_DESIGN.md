@@ -3,110 +3,99 @@
 **Name:** BA LANGUAGE  
 **Abbreviation:** BAL  
 **Creator:** Boi Achiver  
-**File extension:** `.bal`  
+**File extension:** .bal  
 **Principle:** Imagine. Code. Build. Achieve.
 
-BA LANGUAGE is intended to be an independent, general-purpose programming language. Its syntax and runtime should be designed around reusable language features, not around individual applications.
+BA LANGUAGE is an independent, general-purpose programming language. Its syntax and runtime are designed around reusable language features, not individual applications. The implementation is currently written in C and uses a lexer, recursive-descent parser, AST and AST runtime.
 
 ## Design principles
 
-1. **General-purpose first** — application code should be written in BAL; the compiler must not contain application-specific behavior.
-2. **Small, consistent syntax** — language constructs should be predictable and easy to learn.
-3. **Composable features** — functions, expressions, types, modules, and libraries should work together.
-4. **Portable runtime** — the same BAL program should behave consistently in the native interpreter/compiler and supported online runtime.
-5. **Useful errors** — diagnostics should identify the source location and explain how to fix a problem.
-6. **Open development** — document decisions, provide examples and tests, and welcome contributions.
+1. **General-purpose first** — application behavior belongs in BAL programs and libraries, not hardcoded compiler branches.
+2. **Small, consistent syntax** — constructs should be predictable and composable.
+3. **Composable semantics** — functions, expressions, collections, modules and objects should work together.
+4. **Portable behavior** — supported platforms should pass the same language conformance tests.
+5. **Useful diagnostics** — errors should identify the source location and explain the problem.
+6. **Memory safety** — allocation, ownership, bounds and cleanup must be explicit and testable.
+7. **Release discipline** — every feature needs documentation, examples and regression coverage.
 
-## Current implementation baseline
+## Implemented capabilities
 
-The current C implementation provides an early interpreter with:
+The current native AST runtime includes:
 
-- `show(...)` output
-- `let` declarations
-- numeric expressions with addition, subtraction, multiplication, and division
-- numeric variable reassignment
-- `if/else` and `while` blocks
-- comments beginning with `#`
-- a basic interactive prompt
+- Lexer with source line/column positions, strings, comments, operators, punctuation and language keywords.
+- Recursive-descent parser and AST execution for source files and the interactive REPL.
+- Numeric and string values, arithmetic, comparisons, variables, assignment and output.
+- Functions, parameters, return values, nested calls and local-variable restoration.
+- Conditional and while loops; for-in and inclusive ascending/descending numeric ranges.
+- break and continue, including nested loop handling.
+- Arrays, indexing, mutation, push, pop and length.
+- String-keyed maps with map, set, get, has_key and keys.
+- Math, string and type-conversion built-ins.
+- Interactive input(), file read/write/append, and try/catch error handling.
+- Quoted-path module imports with nested import support and duplicate-load protection.
+- Classes, objects, constructors, this, methods, inheritance, overriding and super.
+- Public/private members, static members, interfaces and abstract classes.
 
-This is an early foundation, not yet a complete general-purpose language. Features listed below are goals and must not be described as implemented until tests prove them.
+These capabilities are covered by individual shell regression tests in tests/. Implementation limits such as maximum collection sizes and recursion/import depths are safeguards, not permanent language-design guarantees.
 
-## Language roadmap
+## Known gaps and planned work
 
-### 1. Core language semantics
-- **Implemented (early):** user-defined functions, up to 10 numeric parameters, numeric return values, nested calls in expressions, and function-local variable restoration
-- **Implemented (early):** lexical tokenization for identifiers, keywords, numbers, strings, operators, punctuation, comments, and source locations\n- A proper syntax parser and AST, including expression precedence and grouping
-- Boolean values and logical operators
-- Clear syntax and runtime diagnostics with line and column information
-- Predictable variable and scope rules
+### Core language and semantics
+- Define and document a complete value/type model, including booleans and null/nil.
+- Add logical operators and clearly specified operator precedence.
+- Specify lexical scope, shadowing, parameter binding and mutation behavior consistently.
+- Improve syntax/runtime diagnostics with filename, line, column and source excerpts.
+- Add systematic tests for malformed programs, boundary conditions and runtime cleanup.
 
-### 2. Standard library
-- A standard math library, including constants and common mathematical functions
-- String and collection utilities
-- File and input/output APIs
-- Date/time and other broadly useful utilities
+### Runtime quality
+- Audit memory ownership and cleanup across arrays, maps, strings, objects, modules and error paths.
+- Remove avoidable fixed-size limits or make limits explicit, checked and configurable.
+- Add sanitizer and fuzz testing where supported.
+- Define deterministic behavior for errors and resource exhaustion.
 
-Libraries should provide functionality through documented APIs. The compiler should implement language semantics; it should not grow a special case for every application.
+### Standard library and modules
+- Document built-in signatures, accepted types, return values and failure behavior.
+- Design module namespaces and explicit exports before adding package management.
+- Add path handling that is predictable across operating systems.
+- Keep application-specific features in libraries rather than compiler special cases.
 
-### 3. Types and data
-- A documented type system
-- Arrays and maps
-- Structs or equivalent user-defined data types
-- Safe conversion and validation rules
+### Developer experience
+- Stable CLI options for running, checking and inspecting BAL source.
+- Consistent REPL behavior with file execution.
+- Formatter, linter, debugger and editor/LSP support.
+- Installation and build instructions for Linux, macOS, Windows and Termux.
 
-### 4. Modules and packages
-- Import/export syntax
-- A standard module format
-- Package registry and dependency versioning
-- Reproducible builds
-
-### 5. Developer experience
-- A stable command-line interface
-- Formatter and linter
-- Language server support for editor completion and diagnostics
-- Debugging and test tooling
-- Cross-platform installation instructions
-
-### 6. Runtime and compilation
-- Native builds for supported operating systems
-- WebAssembly runtime for the online playground
-- Consistent conformance tests across runtimes
-- Performance benchmarks and memory-safety testing
+### Portability and performance
+- Run the same conformance suite on supported platforms.
+- Add benchmarks before making performance claims.
+- Consider bytecode or another execution strategy only after semantics and runtime ownership are stable.
+- Keep any WebAssembly or online playground runtime behavior aligned with native BAL.
 
 ## Proposed syntax direction
 
-These are design examples, not claims about current support:
+The following is a future design sketch, not a claim that the names or syntax are implemented:
 
-```bal
-let radius = 7
+~~~bal
+const radius = 7
 let area = PI * radius * radius
 show(area)
-```
+~~~
 
-```bal
-function square(number) {
-    return number * number
-}
+A syntax proposal becomes part of the language only after design review, implementation, tests and documentation.
 
-show(square(5))
-```
+## Engineering workflow
 
-```bal
-import math
+For every improvement:
 
-show(math.sqrt(144))
-```
+1. Inspect the existing implementation and identify the affected lexer, parser, AST, runtime and tests.
+2. Write down expected syntax and semantics before coding.
+3. Add a focused regression test, including invalid-input cases where relevant.
+4. Implement the smallest coherent change.
+5. Run the focused test and the full regression suite.
+6. Check compiler warnings and use sanitizers when available.
+7. Update examples, README and this design document.
+8. Verify GitHub Actions for the exact commit.
 
-The final syntax should be confirmed through implementation, examples, and tests before it becomes a stable language guarantee.
+## Immediate priority: hardening before major features
 
-## Release discipline
-
-- Keep a changelog for every release.
-- Add regression tests for every new language feature and bug fix.
-- Mark features as **implemented**, **experimental**, or **planned**.
-- Keep the native runtime and WebAssembly playground behavior aligned.
-- Use semantic versioning once compatibility guarantees are established.
-
-## Immediate engineering priority
-
-The native file runner now parses BAL source into an AST and executes that AST through a separate runtime module. The earlier line-based executor remains only for the basic interactive prompt and should be migrated next. The AST runtime is an early implementation: it currently supports numeric operations and comparisons, string literals and values, variables, if/else, while loops, function calls, and returns. Function and variable limits are implementation safeguards, not permanent language design decisions. Expand regression coverage before declaring the runtime stable. Applications such as calculators should be written in BAL rather than hardcoded into the compiler.
+Before adding another large language feature, prioritize correctness and maintainability: reconcile documentation with actual behavior, ensure every implemented subsystem runs in CI, audit memory/resource cleanup, improve diagnostics, and test interactions between features. The goal is a reliable foundation rather than a longer feature checklist.
