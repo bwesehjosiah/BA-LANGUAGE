@@ -250,3 +250,41 @@ show(Calculator.add(10, 20))
 ```
 
 Static properties can be updated through the class name. Static methods do not receive `this`; instance methods and static methods are called through their respective object or class. Static members also support `private` visibility.
+
+
+## Interfaces and abstract classes (v2.2)
+
+Interfaces declare required method names and parameter counts. A class uses `implements` to promise those methods; the runtime validates the contract before executing the program. Multiple interfaces can be listed with commas.
+
+```bal
+interface Drawable {
+    function draw()
+}
+
+class Icon implements Drawable {
+    function draw() {
+        show("Drawing icon")
+    }
+}
+```
+
+Abstract classes cannot be instantiated. They can declare abstract methods without bodies; concrete subclasses must implement every inherited abstract method.
+
+```bal
+abstract class Shape {
+    abstract function area()
+}
+
+class Square extends Shape {
+    function area() {
+        return 25
+    }
+}
+```
+
+Run the example and regression test:
+
+```sh
+./bal examples/interfaces_abstract.bal
+sh tests/test_interfaces.sh
+```
