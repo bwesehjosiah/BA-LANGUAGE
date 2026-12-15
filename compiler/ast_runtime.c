@@ -685,7 +685,7 @@ static int load_module(const char *path) {
 static void execute(BalAstNode *n) {
     if(!n||ast_runtime_error||ast_returning||ast_breaking||ast_continuing)return;
     if(n->kind==BAL_N_PROGRAM||n->kind==BAL_N_BLOCK){for(BalAstNode*s=n->child;s&&!ast_runtime_error&&!ast_returning;s=s->next)execute(s);return;}
-    if(n->kind==BAL_N_FUNCTION||n->kind==BAL_N_CLASS)return;
+    if(n->kind==BAL_N_FUNCTION||n->kind==BAL_N_CLASS||n->kind==BAL_N_INTERFACE)return;
     if(n->kind==BAL_N_IMPORT){char path[512];token_text(child_at(n,0)->token,path,sizeof(path));size_t len=strlen(path);if(len>=2){path[len-1]='\0';memmove(path,path+1,len-1);}load_module(path);return;}
     if(n->kind==BAL_N_TRY_CATCH){
         ast_runtime_error=0; ast_error_message[0]='\0';
