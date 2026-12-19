@@ -56,3 +56,11 @@ jobs:
         run: sh tests/test_inheritance.sh
       - name: Test interfaces and abstract classes
         run: sh tests/test_interfaces.sh
+      - name: Test switch, case and default
+        run: sh tests/test_switch.sh
+      - name: Test runtime allocation stress
+        run: sh tests/test_runtime_memory.sh
+      - name: Test runtime lifecycle with AddressSanitizer and UBSan
+        run: sh tests/test_runtime_lifecycle.sh
+      - name: Test runtime garbage collection with AddressSanitizer and UBSan
+        run: sh tests/test_runtime_gc.sh

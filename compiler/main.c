@@ -689,9 +689,11 @@ static int bal_file_exit_status = 0;
 
 /* Run BAL source file */
 void run_file(const char *filename) {
+    bal_file_exit_status = 0;
     FILE *file = fopen(filename, "r");
 
     if (!file) {
+        bal_file_exit_status = 1;
         printf("BAL Error: Cannot open %s\n", filename);
         return;
     }
@@ -700,6 +702,7 @@ void run_file(const char *filename) {
 
     char (*lines)[LINE_SIZE] = calloc(MAX_LINES, sizeof(*lines));
     if (!lines) {
+        bal_file_exit_status = 1;
         printf("BAL Error: Not enough memory to load source file.\n");
         fclose(file);
         bal_runtime_shutdown();
@@ -727,6 +730,7 @@ void run_file(const char *filename) {
     size_t source_capacity = (size_t)count * LINE_SIZE + 1;
     char *source = calloc(source_capacity, 1);
     if (!source) {
+        bal_file_exit_status = 1;
         printf("BAL Error: Not enough memory to tokenize source.\n");
         free(lines);
         bal_runtime_shutdown();
@@ -735,8 +739,9 @@ void run_file(const char *filename) {
     for (int n = 0; n < count; n++)
         strncat(source, lines[n], source_capacity - strlen(source) - 1);
     BalTokenList tokens;
-    BalLexError lex_error;
+    BalLexError lex_error = {0};
     if (!bal_lex(source, &tokens, &lex_error)) {
+        bal_file_exit_status = 1;
         printf("BAL Lexer Error at %d:%d: %s\n",
                lex_error.line, lex_error.column, lex_error.message);
         free(source);
@@ -745,9 +750,10 @@ void run_file(const char *filename) {
         return;
     }
     BalAstNode *ast = NULL;
-    BalParseError parse_error;
+    BalParseError parse_error = {0};
     if (!bal_parse(&tokens, &ast, &parse_error)) {
-        printf("BAL Parser Error at %d:%d: %s\\n",
+        bal_file_exit_status = 1;
+        printf("BAL Parser Error at %d:%d: %s\n",
                parse_error.line, parse_error.column, parse_error.message);
         bal_tokens_free(&tokens);
         free(source);
@@ -801,7 +807,7 @@ static void repl_execute_submission(const char *input) {
     source[length] = '\0';
 
     BalTokenList tokens;
-    BalLexError lex_error;
+    BalLexError lex_error = {0};
     if (!bal_lex(source, &tokens, &lex_error)) {
         fprintf(stderr, "BAL Lexer Error at %d:%d: %s\n",
                 lex_error.line, lex_error.column, lex_error.message);
@@ -809,7 +815,7 @@ static void repl_execute_submission(const char *input) {
         return;
     }
     BalAstNode *ast = NULL;
-    BalParseError parse_error;
+    BalParseError parse_error = {0};
     if (!bal_parse(&tokens, &ast, &parse_error)) {
         fprintf(stderr, "BAL Parser Error at %d:%d: %s\n",
                 parse_error.line, parse_error.column, parse_error.message);

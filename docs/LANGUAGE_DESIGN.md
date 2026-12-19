@@ -27,7 +27,8 @@ The current native AST runtime includes:
 - Numeric and string values, arithmetic, comparisons, variables, assignment and output.
 - Functions, parameters, return values, nested calls and local-variable restoration.
 - Conditional and while loops; for-in and inclusive ascending/descending numeric ranges.
-- break and continue, including nested loop handling.
+- switch/case/default selection for numeric, string and enum values; first-match execution with no fall-through.
+- break and continue, including nested loop handling and switch/loop control contexts.
 - Arrays, indexing, mutation, push, pop and length.
 - String-keyed maps with map, set, get, has_key and keys.
 - Math, string and type-conversion built-ins.
@@ -37,6 +38,37 @@ The current native AST runtime includes:
 - Public/private members, static members, interfaces and abstract classes.
 
 These capabilities are covered by individual shell regression tests in tests/. Implementation limits such as maximum collection sizes and recursion/import depths are safeguards, not permanent language-design guarantees.
+
+## Switch statement semantics
+
+The implemented selection statement uses this form:
+
+~~~bal
+switch expression {
+    case value:
+        statements
+    default:
+        statements
+}
+~~~
+
+- The selector expression is evaluated once.
+- Case expressions are checked in source order; only the first matching case body executes.
+- `default` is optional and may appear at most once. It executes only when no case matches.
+- Execution does not fall through from one case body to another.
+- Numeric, string and enum values are supported by case matching.
+- `break` exits the nearest switch or loop. A `continue` inside a switch nested in a loop continues that enclosing loop.
+- If no case matches and there is no `default`, the switch completes without executing an arm.
+
+The runnable example and focused regression coverage are `examples/switch.bal` and `tests/test_switch.sh`.
+
+## Runtime memory management
+
+The native runtime uses a tracked allocation arena for runtime-owned memory and performs conservative mark-and-sweep collection for managed arrays, maps and objects. Collection runs after completed top-level statements and at safe loop-iteration boundaries for while loops, numeric ranges and for-in loops. Roots include runtime variables, class static properties, the active return value, active for-in iterables, caller snapshots preserved across function calls, objects under construction, and selected in-flight statement values. Marking follows collection entries and object properties, preserving shared references and cycles. Unreachable managed containers and their owned backing buffers are reclaimed; the live-object limit is based on currently live objects rather than the total number ever constructed.
+
+The collector defers a pass while nested expression evaluation is active, so values held only in C evaluation temporaries are not reclaimed. Reclamation then occurs at the next safe statement or loop boundary. Deep object graphs beyond the collector safety depth cause that pass to skip sweeping conservatively. Generic runtime allocations, module source buffers and parser-owned AST/token allocations retain their existing lifecycle. This is incremental reclamation for selected runtime-managed values, not a tracing collector for every allocation or a replacement for lexical-scope cleanup.
+
+The sanitizer regression `tests/test_runtime_gc.sh` exercises long while/range/for-in loops, function and method calls, caller-variable restoration, object construction, aliasing, a self-referential map and bounded live allocations under AddressSanitizer and UndefinedBehaviorSanitizer.
 
 ## Known gaps and planned work
 

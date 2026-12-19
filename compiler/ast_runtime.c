@@ -14,10 +14,11 @@
  */
 typedef union RuntimeAllocation RuntimeAllocation;
 union RuntimeAllocation {
-    struct { RuntimeAllocation *next; size_t size; } info;
+    struct { RuntimeAllocation *next; size_t size; unsigned char kind; unsigned char marked; } info;
     max_align_t alignment;
 };
 static RuntimeAllocation *runtime_allocations;
+enum { RUNTIME_ALLOC_GENERIC = 0, RUNTIME_ALLOC_ARRAY, RUNTIME_ALLOC_MAP, RUNTIME_ALLOC_OBJECT };
 
 static void *runtime_malloc(size_t size) {
     if (size > SIZE_MAX - sizeof(RuntimeAllocation)) return NULL;
@@ -25,6 +26,8 @@ static void *runtime_malloc(size_t size) {
     RuntimeAllocation *block = malloc(sizeof(*block) + size);
     if (!block) return NULL;
     block->info.size = size;
+    block->info.kind = RUNTIME_ALLOC_GENERIC;
+    block->info.marked = 0;
     block->info.next = runtime_allocations;
     runtime_allocations = block;
     return (void *)(block + 1);
@@ -61,6 +64,15 @@ static void *runtime_realloc(void *memory, size_t size) {
     runtime_free(memory);
     return replacement;
 }
+static RuntimeAllocation *runtime_find(void *memory) {
+    for (RuntimeAllocation *block = runtime_allocations; block; block = block->info.next)
+        if ((void *)(block + 1) == memory) return block;
+    return NULL;
+}
+static void runtime_set_kind(void *memory, unsigned char kind) {
+    RuntimeAllocation *block = runtime_find(memory);
+    if (block) { block->info.kind = kind; block->info.marked = 0; }
+}
 static void runtime_release_all(void) {
     while (runtime_allocations) {
         RuntimeAllocation *next = runtime_allocations->info.next;
@@ -84,7 +96,7 @@ typedef struct AstMap AstMap;
 typedef struct AstObject AstObject;
 typedef struct AstProperty AstProperty;
 struct AstObject { char class_name[100]; unsigned long id; AstProperty *properties; int property_count; };
-struct AstValue { char name[100]; char text[512]; int is_string; int is_array; int is_map; int is_object; int is_super; double number; AstArray *array; AstMap *map; AstObject *object; };
+struct AstValue { char name[100]; char text[512]; int is_string; int is_array; int is_map; int is_object; int is_super; int is_enum; char enum_name[100]; char enum_member[100]; double number; AstArray *array; AstMap *map; AstObject *object; };
 struct AstProperty { char name[100]; AstValue value; int is_private; int owner_class; };
 typedef struct { char key[100]; AstValue value; } AstMapEntry;
 struct AstMap { AstMapEntry *items; int count; };
@@ -92,6 +104,14 @@ typedef struct { char name[100]; AstValue value; } AstVariable;
 typedef struct { char name[100]; BalAstNode *params; BalAstNode *body; } AstFunction;
 typedef struct { char name[100]; BalAstNode *body; } AstInterface;
 typedef struct { char name[100]; char parent[100]; BalAstNode *body; AstProperty static_properties[128]; int static_property_count; char interfaces[16][100]; int interface_count; int is_abstract; } AstClass;
+
+#define AST_MAX_ENUMS 128
+#define AST_MAX_ENUM_MEMBERS 128
+typedef struct {
+    char name[100];
+    char members[AST_MAX_ENUM_MEMBERS][100];
+    int member_count;
+} AstEnum;
 
 static AstVariable ast_vars[AST_MAX_VARS];
 static int ast_var_count;
@@ -103,7 +123,10 @@ static AstClass ast_classes[AST_MAX_CLASSES];
 static AstInterface ast_interfaces[AST_MAX_CLASSES];
 static int ast_interface_count;
 static int ast_class_count;
+static AstEnum ast_enums[AST_MAX_ENUMS];
+static int ast_enum_count;
 static unsigned long ast_object_count;
+static unsigned long ast_live_object_count;
 static int ast_returning;
 static AstValue ast_return_value;
 static int ast_call_depth;
@@ -120,15 +143,115 @@ static void bal_runtime_error(const char *format, ...) {
     ast_runtime_error = 1;
 }
 static int ast_breaking, ast_continuing, ast_loop_depth;
+static int ast_switch_breaking;
+#define AST_MAX_CONTROL_CONTEXTS 256
+#define AST_CONTROL_LOOP 1
+#define AST_CONTROL_SWITCH 2
+static unsigned char ast_control_contexts[AST_MAX_CONTROL_CONTEXTS];
+static int ast_control_depth;
+static int control_push(unsigned char kind) {
+    if(ast_control_depth>=AST_MAX_CONTROL_CONTEXTS){bal_runtime_error("control nesting limit exceeded.\n");return 0;}
+    ast_control_contexts[ast_control_depth++]=kind;return 1;
+}
+static void control_pop(void) { if(ast_control_depth>0)ast_control_depth--; }
 #define AST_MAX_MODULES 64
 static char *ast_module_paths[AST_MAX_MODULES];
 static char *ast_module_sources[AST_MAX_MODULES];
 static BalAstNode *ast_module_roots[AST_MAX_MODULES];
 static int ast_module_count;
 static int ast_import_depth;
+static int bal_register_ast_enums(BalAstNode *root);
 static int bal_register_ast_functions(BalAstNode *root);
 static int bal_register_ast_classes(BalAstNode *root);
 static int load_module(const char *path);
+static void runtime_collect_garbage(void);
+static void execute_program(BalAstNode *root);
+
+#define AST_MAX_GC_ROOTS ((AST_MAX_VARS + 1) * AST_MAX_CALL_DEPTH + AST_MAX_CONTROL_CONTEXTS + AST_MAX_CALL_DEPTH)
+static const AstValue *ast_gc_roots[AST_MAX_GC_ROOTS];
+static int ast_gc_root_count;
+static int runtime_gc_conservative;
+static int ast_eval_depth;
+static int runtime_gc_root_push(const AstValue *value) {
+    if (ast_gc_root_count >= AST_MAX_GC_ROOTS) {
+        bal_runtime_error("garbage collector root limit exceeded.\n");
+        return 0;
+    }
+    ast_gc_roots[ast_gc_root_count++] = value;
+    return 1;
+}
+static void runtime_gc_root_pop(void) {
+    if (ast_gc_root_count > 0) ast_gc_roots[--ast_gc_root_count] = NULL;
+}
+static void runtime_mark_value(AstValue value, int depth);
+static void runtime_mark_container(void *pointer, unsigned char expected_kind, int depth) {
+    if (!pointer) return;
+    if (depth > 512) { runtime_gc_conservative = 1; return; }
+    RuntimeAllocation *block = runtime_find(pointer);
+    if (!block || block->info.kind != expected_kind || block->info.marked) return;
+    block->info.marked = 1;
+    if (expected_kind == RUNTIME_ALLOC_ARRAY) {
+        AstArray *array = pointer;
+        for (int i = 0; i < array->count; i++) runtime_mark_value(array->items[i], depth + 1);
+    } else if (expected_kind == RUNTIME_ALLOC_MAP) {
+        AstMap *map = pointer;
+        for (int i = 0; i < map->count; i++) runtime_mark_value(map->items[i].value, depth + 1);
+    } else if (expected_kind == RUNTIME_ALLOC_OBJECT) {
+        AstObject *object = pointer;
+        for (int i = 0; i < object->property_count; i++) runtime_mark_value(object->properties[i].value, depth + 1);
+    }
+}
+static void runtime_mark_value(AstValue value, int depth) {
+    if (value.is_array) runtime_mark_container(value.array, RUNTIME_ALLOC_ARRAY, depth);
+    if (value.is_map) runtime_mark_container(value.map, RUNTIME_ALLOC_MAP, depth);
+    if (value.is_object) runtime_mark_container(value.object, RUNTIME_ALLOC_OBJECT, depth);
+}
+static void runtime_collect_garbage(void) {
+    if (ast_eval_depth > 1) return;
+    runtime_gc_conservative = 0;
+    for (RuntimeAllocation *block = runtime_allocations; block; block = block->info.next)
+        if (block->info.kind != RUNTIME_ALLOC_GENERIC) block->info.marked = 0;
+    for (int i = 0; i < ast_var_count; i++) runtime_mark_value(ast_vars[i].value, 0);
+    for (int c = 0; c < ast_class_count; c++)
+        for (int i = 0; i < ast_classes[c].static_property_count; i++)
+            runtime_mark_value(ast_classes[c].static_properties[i].value, 0);
+    runtime_mark_value(ast_return_value, 0);
+    for (int i = 0; i < ast_gc_root_count; i++) if (ast_gc_roots[i]) runtime_mark_value(*ast_gc_roots[i], 0);
+    if (runtime_gc_conservative) return;
+
+    /* Detach unreachable blocks first. Releasing backing buffers mutates the
+       live allocation list, so it must not happen while holding a link into it. */
+    RuntimeAllocation *dead = NULL;
+    RuntimeAllocation **link = &runtime_allocations;
+    while (*link) {
+        RuntimeAllocation *block = *link;
+        if (block->info.kind == RUNTIME_ALLOC_GENERIC || block->info.marked) {
+            link = &block->info.next;
+            continue;
+        }
+        *link = block->info.next;
+        block->info.next = dead;
+        dead = block;
+    }
+
+    while (dead) {
+        RuntimeAllocation *block = dead;
+        dead = block->info.next;
+        void *payload = (void *)(block + 1);
+        if (block->info.kind == RUNTIME_ALLOC_ARRAY) {
+            AstArray *array = payload;
+            runtime_free(array->items);
+        } else if (block->info.kind == RUNTIME_ALLOC_MAP) {
+            AstMap *map = payload;
+            runtime_free(map->items);
+        } else if (block->info.kind == RUNTIME_ALLOC_OBJECT) {
+            AstObject *object = payload;
+            runtime_free(object->properties);
+            if (ast_live_object_count) ast_live_object_count--;
+        }
+        free(block);
+    }
+}
 
 static BalAstNode *child_at(BalAstNode *n, int index) {
     BalAstNode *c = n ? n->child : NULL;
@@ -139,6 +262,96 @@ static void token_text(BalToken t, char *out, size_t size) {
     size_t n = t.length < size - 1 ? t.length : size - 1;
     memcpy(out, t.start, n); out[n] = '\0';
 }
+
+static int enum_index(const char *name) {
+    for (int i = 0; i < ast_enum_count; i++)
+        if (strcmp(ast_enums[i].name, name) == 0) return i;
+    return -1;
+}
+
+static int enum_member_index(const AstEnum *enumeration, const char *member) {
+    if (!enumeration) return -1;
+    for (int i = 0; i < enumeration->member_count; i++)
+        if (strcmp(enumeration->members[i], member) == 0) return i;
+    return -1;
+}
+
+static AstValue enum_value(const char *enum_name, const char *member) {
+    AstValue value;
+    memset(&value, 0, sizeof(value));
+    value.is_enum = 1;
+    snprintf(value.enum_name, sizeof(value.enum_name), "%s", enum_name);
+    snprintf(value.enum_member, sizeof(value.enum_member), "%s", member);
+    snprintf(value.text, sizeof(value.text), "%s.%s", enum_name, member);
+    return value;
+}
+
+static int bal_register_ast_enums(BalAstNode *root) {
+    for (BalAstNode *n = root ? root->child : NULL; n; n = n->next) {
+        if (n->kind != BAL_N_ENUM) continue;
+
+        BalAstNode *name_node = child_at(n, 0);
+        BalAstNode *members_node = child_at(n, 1);
+
+        if (!name_node || name_node->kind != BAL_N_IDENTIFIER ||
+            !members_node || members_node->kind != BAL_N_BLOCK) {
+            bal_runtime_error("invalid enum declaration structure.\n");
+            return 0;
+        }
+
+        char name[100];
+        token_text(name_node->token, name, sizeof(name));
+
+        if (enum_index(name) >= 0) {
+            bal_runtime_error("duplicate enum '%s'.\n", name);
+            return 0;
+        }
+
+        if (ast_enum_count >= AST_MAX_ENUMS) {
+            bal_runtime_error("enum limit exceeded.\n");
+            return 0;
+        }
+
+        AstEnum candidate;
+        memset(&candidate, 0, sizeof(candidate));
+        snprintf(candidate.name, sizeof(candidate.name), "%s", name);
+
+        for (BalAstNode *member = members_node->child; member; member = member->next) {
+            if (member->kind != BAL_N_IDENTIFIER) {
+                bal_runtime_error("invalid member in enum '%s'.\n", name);
+                return 0;
+            }
+
+            char member_name[100];
+            token_text(member->token, member_name, sizeof(member_name));
+
+            if (enum_member_index(&candidate, member_name) >= 0) {
+                bal_runtime_error("duplicate member '%s' in enum '%s'.\n",
+                                  member_name, name);
+                return 0;
+            }
+
+            if (candidate.member_count >= AST_MAX_ENUM_MEMBERS) {
+                bal_runtime_error("enum '%s' has too many members.\n", name);
+                return 0;
+            }
+
+            snprintf(candidate.members[candidate.member_count],
+                     sizeof(candidate.members[0]), "%s", member_name);
+            candidate.member_count++;
+        }
+
+        if (candidate.member_count == 0) {
+            bal_runtime_error("enum '%s' must have at least one member.\n", name);
+            return 0;
+        }
+
+        ast_enums[ast_enum_count++] = candidate;
+    }
+
+    return 1;
+}
+
 static AstValue number_value(double n) {
     AstValue v; memset(&v, 0, sizeof(v)); v.number=n;
     snprintf(v.text,sizeof(v.text),"%g",n); return v;
@@ -253,6 +466,7 @@ static int require_string(AstValue value, const char *name) {
 static AstValue string_split(const char *text, const char *separator) {
     AstValue result; memset(&result,0,sizeof(result));
     result.is_array=1; result.array=calloc(1,sizeof(AstArray));
+    runtime_set_kind(result.array, RUNTIME_ALLOC_ARRAY);
     if(!result.array) { bal_runtime_error("out of memory in split().\n"); ast_runtime_error=1; return number_value(0); }
     size_t sep_len=strlen(separator);
     if(sep_len==0) { bal_runtime_error("split() separator cannot be empty.\n"); ast_runtime_error=1; return number_value(0); }
@@ -279,12 +493,16 @@ static AstValue invoke_ast_callable(BalAstNode *params,BalAstNode *body,BalAstNo
  if(argc!=expected){bal_runtime_error("'%s' expects %d arguments, got %d.\\n",name,expected,argc);ast_runtime_error=1;return number_value(0);}
  if(ast_call_depth>=AST_MAX_CALL_DEPTH){bal_runtime_error("maximum function call depth exceeded.\\n");ast_runtime_error=1;return number_value(0);}
  AstVariable saved[AST_MAX_VARS];int saved_count=ast_var_count;memcpy(saved,ast_vars,sizeof(ast_vars));
- int was_returning=ast_returning;AstValue previous_return=ast_return_value;int saved_loop_depth=ast_loop_depth;int saved_super_class=ast_super_class_index;int saved_current_class=ast_current_class_index;
- ast_loop_depth=0;ast_breaking=ast_continuing=0;ast_current_class_index=declaring_class;ast_super_class_index=(declaring_class>=0&&ast_classes[declaring_class].parent[0])?class_index(ast_classes[declaring_class].parent):-1;ast_returning=0;ast_return_value=number_value(0);ast_call_depth++;
+ int was_returning=ast_returning;AstValue previous_return=ast_return_value;
+ int saved_gc_root_count=0;
+ for(int i=0;i<saved_count;i++){if(!runtime_gc_root_push(&saved[i].value)){while(saved_gc_root_count-->0)runtime_gc_root_pop();return number_value(0);}saved_gc_root_count++;}
+ if(!runtime_gc_root_push(&previous_return)){while(saved_gc_root_count-->0)runtime_gc_root_pop();return number_value(0);}saved_gc_root_count++;
+ int saved_loop_depth=ast_loop_depth;int saved_control_depth=ast_control_depth;unsigned char saved_controls[AST_MAX_CONTROL_CONTEXTS];memcpy(saved_controls,ast_control_contexts,sizeof(saved_controls));int saved_breaking=ast_breaking,saved_continuing=ast_continuing,saved_switch_breaking=ast_switch_breaking;int saved_super_class=ast_super_class_index;int saved_current_class=ast_current_class_index;
+ ast_loop_depth=0;ast_control_depth=0;ast_breaking=ast_continuing=ast_switch_breaking=0;ast_current_class_index=declaring_class;ast_super_class_index=(declaring_class>=0&&ast_classes[declaring_class].parent[0])?class_index(ast_classes[declaring_class].parent):-1;ast_returning=0;ast_return_value=number_value(0);ast_call_depth++;
  if(receiver){AstValue self;memset(&self,0,sizeof(self));self.is_object=1;self.object=receiver;snprintf(self.text,sizeof(self.text),"<%s object #%lu>",receiver->class_name,receiver->id);variable_set("this",self);}else if(declaring_class>=0)variable_set("this",number_value(0));
  int index=0;for(BalAstNode*p=params?params->child:NULL;p;p=p->next){char param[100];token_text(p->token,param,sizeof(param));variable_set(param,values[index++]);}
  execute(body);AstValue result=ast_return_value;int returned=ast_returning;ast_call_depth--;
- memcpy(ast_vars,saved,sizeof(ast_vars));ast_var_count=saved_count;ast_returning=was_returning;ast_return_value=previous_return;ast_loop_depth=saved_loop_depth;ast_super_class_index=saved_super_class;ast_current_class_index=saved_current_class;ast_breaking=ast_continuing=0;
+ memcpy(ast_vars,saved,sizeof(ast_vars));ast_var_count=saved_count;ast_returning=was_returning;ast_return_value=previous_return;while(saved_gc_root_count-->0)runtime_gc_root_pop();ast_loop_depth=saved_loop_depth;ast_control_depth=saved_control_depth;memcpy(ast_control_contexts,saved_controls,sizeof(saved_controls));ast_breaking=saved_breaking;ast_continuing=saved_continuing;ast_switch_breaking=saved_switch_breaking;ast_super_class_index=saved_super_class;ast_current_class_index=saved_current_class;
  if(ast_runtime_error)return number_value(0);if(require_return&&!returned){bal_runtime_error("function '%s' finished without returning a value.\\n",name);ast_runtime_error=1;return number_value(0);}return returned?result:number_value(0);
 }
 static BalAstNode *class_method_from(int class_id,const char *name,int *owner){
@@ -304,12 +522,13 @@ static AstValue eval_call(BalAstNode *n) {
     int class_id = class_index(name);
     if (class_id >= 0) {
         if(ast_classes[class_id].is_abstract){bal_runtime_error("cannot instantiate abstract class '%s'.\\n",name);ast_runtime_error=1;return number_value(0);}
-        if (ast_object_count >= AST_MAX_OBJECTS) {
+        if (ast_live_object_count >= AST_MAX_OBJECTS) {
             bal_runtime_error("object limit exceeded.\n");
             ast_runtime_error = 1;
             return number_value(0);
         }
         AstObject *object = calloc(1, sizeof(AstObject));
+        runtime_set_kind(object, RUNTIME_ALLOC_OBJECT);
         if (!object) {
             bal_runtime_error("out of memory creating object.\n");
             ast_runtime_error = 1;
@@ -317,13 +536,18 @@ static AstValue eval_call(BalAstNode *n) {
         }
         snprintf(object->class_name, sizeof(object->class_name), "%s", ast_classes[class_id].name);
         object->id = ++ast_object_count;
-        if(!class_initialize_fields(&ast_classes[class_id],object)){free(object->properties);free(object);return number_value(0);}
+        ast_live_object_count++;
+        AstValue constructing; memset(&constructing, 0, sizeof(constructing));
+        constructing.is_object = 1; constructing.object = object;
+        if(!runtime_gc_root_push(&constructing)){free(object);if(ast_live_object_count)ast_live_object_count--;return number_value(0);}
+        if(!class_initialize_fields(&ast_classes[class_id],object)){free(object->properties);free(object);if(ast_live_object_count)ast_live_object_count--;runtime_gc_root_pop();return number_value(0);}
         int initializer_owner=-1;BalAstNode *initializer=class_method_from(class_id,"init",&initializer_owner);
-        if(initializer){(void)invoke_ast_callable(child_at(initializer,1),child_at(initializer,2),args,"constructor",object,initializer_owner,0);if(ast_runtime_error){free(object->properties);free(object);return number_value(0);}}
-        else if(args&&args->child){bal_runtime_error("class '%s' has no init() constructor but arguments were provided.\\n",name);ast_runtime_error=1;free(object->properties);free(object);return number_value(0);}
+        if(initializer){(void)invoke_ast_callable(child_at(initializer,1),child_at(initializer,2),args,"constructor",object,initializer_owner,0);if(ast_runtime_error){free(object->properties);free(object);if(ast_live_object_count)ast_live_object_count--;runtime_gc_root_pop();return number_value(0);}}
+        else if(args&&args->child){bal_runtime_error("class '%s' has no init() constructor but arguments were provided.\\n",name);ast_runtime_error=1;free(object->properties);free(object);if(ast_live_object_count)ast_live_object_count--;runtime_gc_root_pop();return number_value(0);}
         AstValue result; memset(&result, 0, sizeof(result));
         result.is_object = 1; result.object = object;
         snprintf(result.text, sizeof(result.text), "<%s object #%lu>", object->class_name, object->id);
+        runtime_gc_root_pop();
         return result;
     }
     if (strcmp(name, "is_object") == 0) {
@@ -334,6 +558,7 @@ static AstValue eval_call(BalAstNode *n) {
     if(strcmp(name,"map")==0) {
         if(args&&args->child){bal_runtime_error("map() expects no arguments.\n");ast_runtime_error=1;return number_value(0);}
         AstValue result; memset(&result,0,sizeof(result)); result.is_map=1; result.map=calloc(1,sizeof(AstMap));
+        runtime_set_kind(result.map, RUNTIME_ALLOC_MAP);
         if(!result.map){bal_runtime_error("out of memory creating map.\n");ast_runtime_error=1;return number_value(0);}
         snprintf(result.text,sizeof(result.text),"<map:0>"); return result;
     }
@@ -360,6 +585,7 @@ static AstValue eval_call(BalAstNode *n) {
         AstValue v[1]; if(!builtin_collect_args(args,v,1,name))return number_value(0);
         if(!v[0].is_map||!v[0].map){bal_runtime_error("keys() expects a map.\n");ast_runtime_error=1;return number_value(0);}
         AstValue result; memset(&result,0,sizeof(result)); result.is_array=1; result.array=calloc(1,sizeof(AstArray));
+        runtime_set_kind(result.array, RUNTIME_ALLOC_ARRAY);
         if(!result.array){bal_runtime_error("out of memory creating keys array.\n");ast_runtime_error=1;return number_value(0);}
         for(int i=0;i<v[0].map->count;i++){AstValue *items=realloc(result.array->items,(size_t)(result.array->count+1)*sizeof(AstValue));if(!items){bal_runtime_error("out of memory growing keys array.\n");ast_runtime_error=1;return number_value(0);}result.array->items=items;result.array->items[result.array->count++]=string_value(v[0].map->items[i].key);}
         snprintf(result.text,sizeof(result.text),"<array:%d>",result.array->count);return result;
@@ -586,12 +812,13 @@ static AstValue eval_call(BalAstNode *n) {
     if(fi<0){bal_runtime_error("unknown function '%s'.\n",name);ast_runtime_error=1;return number_value(0);}
     return invoke_ast_callable(ast_functions[fi].params,ast_functions[fi].body,args,name,NULL,-1,1);
 }
-static AstValue eval(BalAstNode *n) {
+static AstValue eval_impl(BalAstNode *n) {
     if(!n || ast_runtime_error) return number_value(0);
     if(n->kind==BAL_N_NUMBER){char b[128];token_text(n->token,b,sizeof(b));return number_value(strtod(b,NULL));}
     if(n->kind==BAL_N_STRING){char b[512];token_text(n->token,b,sizeof(b));size_t l=strlen(b);if(l>=2){b[l-1]='\0';return string_value(b+1);}return string_value(b);}
     if(n->kind==BAL_N_ARRAY){
         AstValue v; memset(&v,0,sizeof(v)); v.is_array=1; v.array=calloc(1,sizeof(AstArray));
+        runtime_set_kind(v.array, RUNTIME_ALLOC_ARRAY);
         if(!v.array){bal_runtime_error("out of memory creating array.\n");ast_runtime_error=1;return number_value(0);}
         for(BalAstNode *e=n->child;e;e=e->next){
             AstValue item=eval(e); if(ast_runtime_error)return number_value(0);
@@ -614,7 +841,36 @@ static AstValue eval(BalAstNode *n) {
     }
 if(n->kind==BAL_N_MEMBER){
         BalAstNode *base_node=child_at(n,0);char property[100];token_text(child_at(n,1)->token,property,sizeof(property));
-        if(base_node&&base_node->kind==BAL_N_IDENTIFIER){char class_name[100];token_text(base_node->token,class_name,sizeof(class_name));int ci=class_index(class_name);if(ci>=0){int owner=-1;int index=static_property_owner(ci,property,&owner);if(index<0){bal_runtime_error("class '%s' has no static property '%s'.\\n",class_name,property);ast_runtime_error=1;return number_value(0);}AstProperty *field=&ast_classes[owner].static_properties[index];if(field->is_private&&ast_current_class_index!=field->owner_class){bal_runtime_error("private static property access denied.\\n");ast_runtime_error=1;return number_value(0);}return field->value;}}
+        if(base_node&&base_node->kind==BAL_N_IDENTIFIER){
+            char base_name[100];
+            token_text(base_node->token,base_name,sizeof(base_name));
+            int ei=enum_index(base_name);
+            if(ei>=0){
+                int mi=enum_member_index(&ast_enums[ei],property);
+                if(mi<0){
+                    bal_runtime_error("enum '%s' has no member '%s'.\n",base_name,property);
+                    return number_value(0);
+                }
+                return enum_value(base_name,property);
+            }
+            int ci=class_index(base_name);
+            if(ci>=0){
+                int owner=-1;
+                int index=static_property_owner(ci,property,&owner);
+                if(index<0){
+                    bal_runtime_error("class '%s' has no static property '%s'.\\n",base_name,property);
+                    ast_runtime_error=1;
+                    return number_value(0);
+                }
+                AstProperty *field=&ast_classes[owner].static_properties[index];
+                if(field->is_private&&ast_current_class_index!=field->owner_class){
+                    bal_runtime_error("private static property access denied.\\n");
+                    ast_runtime_error=1;
+                    return number_value(0);
+                }
+                return field->value;
+            }
+        }
         AstValue base=eval(base_node);
         if(ast_runtime_error)return number_value(0);
         if(!base.is_object||!base.object){bal_runtime_error("property access requires an object or class static property.\\n");ast_runtime_error=1;return number_value(0);}
@@ -635,6 +891,20 @@ if(n->kind==BAL_N_MEMBER){
     if(n->kind==BAL_N_UNARY){AstValue v=eval(child_at(n,0));if(v.is_string){bal_runtime_error("unary operator requires a number.\n");ast_runtime_error=1;return number_value(0);}return number_value(n->token.type==BAL_T_MINUS?-v.number:v.number);}
     if(n->kind==BAL_N_BINARY){
         AstValue a=eval(child_at(n,0)), b=eval(child_at(n,1)); if(ast_runtime_error)return number_value(0);
+        if(a.is_enum||b.is_enum){
+            if(!a.is_enum||!b.is_enum){
+                bal_runtime_error("cannot compare an enum value with a non-enum value.\n");
+                return number_value(0);
+            }
+            if(n->token.type==BAL_T_EQUAL)
+                return number_value(strcmp(a.enum_name,b.enum_name)==0 &&
+                                    strcmp(a.enum_member,b.enum_member)==0);
+            if(n->token.type==BAL_T_NOT_EQUAL)
+                return number_value(strcmp(a.enum_name,b.enum_name)!=0 ||
+                                    strcmp(a.enum_member,b.enum_member)!=0);
+            bal_runtime_error("only equality comparisons are supported for enum values.\n");
+            return number_value(0);
+        }
         if(a.is_string||b.is_string){bal_runtime_error("operators currently require numeric operands.\n");ast_runtime_error=1;return number_value(0);}
         switch(n->token.type){
             case BAL_T_PLUS:return number_value(a.number+b.number);
@@ -651,6 +921,12 @@ if(n->kind==BAL_N_MEMBER){
         }
     }
     bal_runtime_error("invalid expression node.\n");ast_runtime_error=1;return number_value(0);
+}
+static AstValue eval(BalAstNode *n) {
+    ast_eval_depth++;
+    AstValue value = eval_impl(n);
+    ast_eval_depth--;
+    return value;
 }
 static int bal_register_ast_functions(BalAstNode *root) {
     for(BalAstNode*n=root?root->child:NULL;n;n=n->next) if(n->kind==BAL_N_FUNCTION) {
@@ -748,13 +1024,24 @@ static int load_module(const char *path) {
     bal_tokens_free(&tokens); int slot=ast_module_count++;
     ast_module_paths[slot]=malloc(strlen(path)+1); if(!ast_module_paths[slot]){ast_module_count--;bal_ast_free(root);free(source);bal_runtime_error("out of memory storing module path.\n");return 0;}
     strcpy(ast_module_paths[slot],path); ast_module_sources[slot]=source; ast_module_roots[slot]=root;
-    ast_import_depth++; int ok=bal_register_ast_classes(root); if(ok)ok=bal_register_ast_functions(root); if(ok)execute(root); ast_import_depth--;
+    ast_import_depth++; int ok=bal_register_ast_enums(root); if(ok)ok=bal_register_ast_classes(root); if(ok)ok=bal_register_ast_functions(root); if(ok)execute_program(root); ast_import_depth--;
     return ok&&!ast_runtime_error;
 }
+static void execute_program(BalAstNode *root) {
+    for (BalAstNode *statement = root ? root->child : NULL;
+         statement && !ast_runtime_error && !ast_returning && !ast_breaking &&
+         !ast_continuing && !ast_switch_breaking; statement = statement->next) {
+        execute(statement);
+        if (!ast_runtime_error && !ast_returning && !ast_breaking &&
+            !ast_continuing && !ast_switch_breaking)
+            runtime_collect_garbage();
+    }
+}
+
 static void execute(BalAstNode *n) {
-    if(!n||ast_runtime_error||ast_returning||ast_breaking||ast_continuing)return;
-    if(n->kind==BAL_N_PROGRAM||n->kind==BAL_N_BLOCK){for(BalAstNode*s=n->child;s&&!ast_runtime_error&&!ast_returning;s=s->next)execute(s);return;}
-    if(n->kind==BAL_N_FUNCTION||n->kind==BAL_N_CLASS||n->kind==BAL_N_INTERFACE)return;
+    if(!n||ast_runtime_error||ast_returning||ast_breaking||ast_continuing||ast_switch_breaking)return;
+    if(n->kind==BAL_N_PROGRAM||n->kind==BAL_N_BLOCK){for(BalAstNode*s=n->child;s&&!ast_runtime_error&&!ast_returning&&!ast_breaking&&!ast_continuing&&!ast_switch_breaking;s=s->next)execute(s);return;}
+    if(n->kind==BAL_N_FUNCTION||n->kind==BAL_N_CLASS||n->kind==BAL_N_INTERFACE||n->kind==BAL_N_ENUM)return;
     if(n->kind==BAL_N_IMPORT){
     BalAstNode *import_child=child_at(n,0);
 
@@ -812,12 +1099,15 @@ static void execute(BalAstNode *n) {
     if(n->kind==BAL_N_INDEX_ASSIGN){
         BalAstNode *target=child_at(n,0),*value_node=child_at(n,1);
         if(!target||target->kind!=BAL_N_INDEX){bal_runtime_error("invalid array assignment target.\n");ast_runtime_error=1;return;}
-        AstValue base=eval(child_at(target,0)),ix=eval(child_at(target,1));
+        AstValue base=eval(child_at(target,0));
         if(ast_runtime_error)return;
+        if(!runtime_gc_root_push(&base))return;
+        AstValue ix=eval(child_at(target,1));
+        if(ast_runtime_error){runtime_gc_root_pop();return;}
         if(!base.is_array||!base.array||ix.is_string||ix.number<0||(int)ix.number!=ix.number||(int)ix.number>=base.array->count){
-            bal_runtime_error("array assignment index is out of range or invalid.\n");ast_runtime_error=1;return;
+            bal_runtime_error("array assignment index is out of range or invalid.\n");ast_runtime_error=1;runtime_gc_root_pop();return;
         }
-        AstValue value=eval(value_node);if(!ast_runtime_error)base.array->items[(int)ix.number]=value;return;
+        AstValue value=eval(value_node);if(!ast_runtime_error)base.array->items[(int)ix.number]=value;runtime_gc_root_pop();return;
     }
     if(n->kind==BAL_N_SHOW){AstValue v=eval(child_at(n,0));if(!ast_runtime_error){
         if(v.is_array&&v.array){printf("[");for(int i=0;i<v.array->count;i++){if(i)printf(", ");printf("%s",v.array->items[i].text);}printf("]\n");}
@@ -825,9 +1115,54 @@ static void execute(BalAstNode *n) {
         else printf("%s\n",v.text);
     }return;}
     if(n->kind==BAL_N_RETURN){if(ast_call_depth==0){bal_runtime_error("return is only valid inside a function.\n");ast_runtime_error=1;return;}ast_return_value=eval(child_at(n,0));if(!ast_runtime_error)ast_returning=1;return;}
-    if(n->kind==BAL_N_BREAK||n->kind==BAL_N_CONTINUE){if(ast_loop_depth<=0){bal_runtime_error("%s is only valid inside a loop.\n",n->kind==BAL_N_BREAK?"break":"continue");ast_runtime_error=1;return;}if(n->kind==BAL_N_BREAK)ast_breaking=1;else ast_continuing=1;return;}
+    if(n->kind==BAL_N_BREAK||n->kind==BAL_N_CONTINUE){
+        int nearest_loop=-1;
+        for(int i=ast_control_depth-1;i>=0;i--)if(ast_control_contexts[i]==AST_CONTROL_LOOP){nearest_loop=i;break;}
+        if(n->kind==BAL_N_CONTINUE){
+            if(nearest_loop<0){bal_runtime_error("continue is only valid inside a loop.\n");ast_runtime_error=1;return;}
+            ast_continuing=1;return;
+        }
+        if(ast_control_depth<=0){bal_runtime_error("break is only valid inside a loop or switch.\n");ast_runtime_error=1;return;}
+        if(ast_control_contexts[ast_control_depth-1]==AST_CONTROL_SWITCH)ast_switch_breaking=1;
+        else ast_breaking=1;
+        return;
+    }
     if(n->kind==BAL_N_IF){AstValue c=eval(child_at(n,0));if(ast_runtime_error)return;if(!c.is_string&&c.number!=0)execute(child_at(n,1));else if(child_at(n,2))execute(child_at(n,2));return;}
-    if(n->kind==BAL_N_WHILE){int iterations=0;ast_loop_depth++;while(!ast_runtime_error&&!ast_returning&&!ast_breaking){AstValue c=eval(child_at(n,0));if(c.is_string||c.number==0)break;if(++iterations>100000){bal_runtime_error("loop iteration limit exceeded.\n");ast_runtime_error=1;break;}ast_continuing=0;execute(child_at(n,1));if(ast_continuing)ast_continuing=0;}ast_loop_depth--;ast_breaking=ast_continuing=0;return;}
+    if(n->kind==BAL_N_SWITCH){
+        AstValue selector=eval(child_at(n,0));if(ast_runtime_error)return;
+        if(!runtime_gc_root_push(&selector))return;
+        BalAstNode *selected=NULL,*fallback=NULL;
+        for(BalAstNode *arm=child_at(n,1);arm;arm=arm->next){
+            if(arm->kind==BAL_N_DEFAULT){fallback=arm;continue;}
+            AstValue candidate=eval(child_at(arm,0));if(ast_runtime_error){runtime_gc_root_pop();return;}
+            int equal=0;
+            if(selector.is_enum||candidate.is_enum)equal=selector.is_enum&&candidate.is_enum&&strcmp(selector.enum_name,candidate.enum_name)==0&&strcmp(selector.enum_member,candidate.enum_member)==0;
+            else if(selector.is_string||candidate.is_string)equal=selector.is_string&&candidate.is_string&&strcmp(selector.text,candidate.text)==0;
+            else equal=selector.number==candidate.number;
+            if(equal){selected=arm;break;}
+        }
+        if(!selected)selected=fallback;
+        runtime_gc_root_pop();
+        if(selected){
+            if(!control_push(AST_CONTROL_SWITCH))return;
+            ast_switch_breaking=0;
+            execute(child_at(selected,selected->kind==BAL_N_CASE?1:0));
+            control_pop();
+            ast_switch_breaking=0;
+        }
+        return;
+    }
+    if(n->kind==BAL_N_WHILE){
+        int iterations=0;
+        if(!control_push(AST_CONTROL_LOOP))return;
+        ast_loop_depth++;
+        while(!ast_runtime_error&&!ast_returning&&!ast_breaking&&!ast_switch_breaking){
+            AstValue c=eval(child_at(n,0));if(c.is_string||c.number==0)break;
+            if(++iterations>100000){bal_runtime_error("loop iteration limit exceeded.\n");ast_runtime_error=1;break;}
+            ast_continuing=0;execute(child_at(n,1));runtime_collect_garbage();if(ast_continuing)ast_continuing=0;
+        }
+        ast_loop_depth--;control_pop();ast_breaking=ast_continuing=0;return;
+    }
     if(n->kind==BAL_N_FOR){
         BalAstNode *var_node=child_at(n,0), *iterable=child_at(n,1);
         char var_name[100]; token_text(var_node->token,var_name,sizeof(var_name));
@@ -839,23 +1174,27 @@ static void execute(BalAstNode *n) {
             }
             long start=(long)first.number, end=(long)last.number, step=start<=end?1:-1;
             unsigned long iterations=0;
+            if(!control_push(AST_CONTROL_LOOP))return;
             ast_loop_depth++;
             for(long value=start;!ast_runtime_error&&!ast_returning&&!ast_breaking&&(step>0?value<=end:value>=end);value+=step){
                 if(++iterations>100000){bal_runtime_error("loop iteration limit exceeded.\n");ast_runtime_error=1;break;}
-                ast_continuing=0; variable_set(var_name,number_value((double)value)); execute(child_at(n,2)); if(ast_continuing)ast_continuing=0;
+                ast_continuing=0; variable_set(var_name,number_value((double)value)); execute(child_at(n,2)); runtime_collect_garbage(); if(ast_continuing)ast_continuing=0;
             }
-            ast_loop_depth--; ast_breaking=ast_continuing=0;
+            ast_loop_depth--; control_pop(); ast_breaking=ast_continuing=0;
             return;
         }
         AstValue collection=eval(iterable);
         if(ast_runtime_error)return;
         if(!collection.is_array||!collection.array){bal_runtime_error("for-in requires an array or numeric range.\n");ast_runtime_error=1;return;}
+        if(!runtime_gc_root_push(&collection))return;
+        if(!control_push(AST_CONTROL_LOOP)){runtime_gc_root_pop();return;}
         ast_loop_depth++;
         for(int i=0;i<collection.array->count&&!ast_runtime_error&&!ast_returning&&!ast_breaking;i++){
             if(i>=100000){bal_runtime_error("loop iteration limit exceeded.\n");ast_runtime_error=1;break;}
-            ast_continuing=0; variable_set(var_name,collection.array->items[i]); execute(child_at(n,2)); if(ast_continuing)ast_continuing=0;
+            ast_continuing=0; variable_set(var_name,collection.array->items[i]); execute(child_at(n,2)); runtime_collect_garbage(); if(ast_continuing)ast_continuing=0;
         }
-        ast_loop_depth--; ast_breaking=ast_continuing=0;
+        ast_loop_depth--; control_pop(); ast_breaking=ast_continuing=0;
+        runtime_gc_root_pop();
         return;
     }
     bal_runtime_error("unsupported statement node.\n");ast_runtime_error=1;
@@ -878,11 +1217,17 @@ void bal_runtime_shutdown(void) {
     memset(ast_functions, 0, sizeof(ast_functions));
     memset(ast_classes, 0, sizeof(ast_classes));
     memset(ast_interfaces, 0, sizeof(ast_interfaces));
+    memset(ast_enums, 0, sizeof(ast_enums));
     ast_var_count = ast_function_count = ast_class_count = ast_interface_count = 0;
-    ast_object_count = 0;
+    ast_enum_count = 0;
+    ast_object_count = ast_live_object_count = 0;
+    runtime_gc_conservative = 0;
+    ast_eval_depth = 0;
+    ast_gc_root_count = 0;
+    memset(ast_gc_roots, 0, sizeof(ast_gc_roots));
     ast_returning = ast_call_depth = ast_runtime_error = 0;
     ast_super_class_index = ast_current_class_index = -1;
-    ast_breaking = ast_continuing = ast_loop_depth = 0;
+    ast_breaking = ast_continuing = ast_loop_depth = ast_switch_breaking = ast_control_depth = 0;
     ast_error_message[0] = '\0';
     ast_return_value = number_value(0);
 }
@@ -891,8 +1236,8 @@ void bal_runtime_init(void) {
     bal_runtime_shutdown();
     memset(ast_vars,0,sizeof(ast_vars));memset(ast_functions,0,sizeof(ast_functions));memset(ast_classes,0,sizeof(ast_classes));memset(ast_interfaces,0,sizeof(ast_interfaces));
     ast_var_count=ast_function_count=ast_class_count=ast_interface_count=ast_returning=ast_call_depth=ast_runtime_error=0;
-    ast_object_count=0;ast_super_class_index=-1;ast_current_class_index=-1;
-    ast_breaking=ast_continuing=ast_loop_depth=0;
+    ast_object_count=ast_live_object_count=0;runtime_gc_conservative=0;ast_eval_depth=0;ast_gc_root_count=0;memset(ast_gc_roots,0,sizeof(ast_gc_roots));ast_super_class_index=-1;ast_current_class_index=-1;
+    ast_breaking=ast_continuing=ast_loop_depth=ast_switch_breaking=ast_control_depth=0;
     ast_module_count=ast_import_depth=0;
     memset(ast_module_paths,0,sizeof(ast_module_paths));memset(ast_module_sources,0,sizeof(ast_module_sources));memset(ast_module_roots,0,sizeof(ast_module_roots));
     ast_error_message[0]='\0';
@@ -900,9 +1245,10 @@ void bal_runtime_init(void) {
 }
 int bal_execute_ast_session(BalAstNode *root) {
     ast_runtime_error=0; ast_returning=0; ast_error_message[0]='\0';
+    if(!bal_register_ast_enums(root))return 0;
     if(!bal_register_ast_classes(root))return 0;
     if(!bal_register_ast_functions(root))return 0;
-    execute(root);
+    execute_program(root);
     return !ast_runtime_error;
 }
 int bal_execute_ast(BalAstNode *root) {

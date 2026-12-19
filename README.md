@@ -41,7 +41,23 @@ while count < 3 {
 }
 ~~~
 
-BAL supports numeric and string values, arithmetic and comparison expressions, reassignment, arrays, mutable arrays, string-keyed maps, if/else, while, for-in, inclusive numeric ranges, break and continue.
+BAL supports numeric and string values, arithmetic and comparison expressions, reassignment, arrays, mutable arrays, string-keyed maps, if/else, while, for-in, inclusive numeric ranges, switch/case/default, break and continue.
+
+### Switch statements
+
+~~~bal
+let score = 85
+switch score {
+    case 100:
+        show("Perfect")
+    case 85:
+        show("Excellent")
+    default:
+        show("Keep trying")
+}
+~~~
+
+A switch evaluates its selector once and runs the body of the first matching `case`. The optional `default` body runs when no case matches. A switch may contain at most one `default`; cases do not fall through. `break` exits the nearest switch or loop. `continue` targets an enclosing loop, including when it appears inside a switch nested in that loop. Switch cases support numeric, string and enum values.
 
 ### Functions
 
@@ -140,33 +156,23 @@ The examples/ directory contains runnable BAL programs:
 ./bal examples/interfaces_abstract.bal
 ./bal examples/advanced_oop.bal
 ./bal examples/mutable_arrays.bal
+./bal examples/switch.bal
 ~~~
+
+## Runtime memory management
+
+BAL performs conservative mark-and-sweep reclamation for managed arrays, maps and objects. It collects after completed top-level statements and at safe loop-iteration boundaries, including while loops, numeric ranges and for-in loops. Values reachable from runtime variables, class static properties, the active return value, active loop iterables and explicit temporary roots are retained. Shared references and cycles are supported, and replaced or otherwise unreachable managed containers and objects can be reclaimed during a runtime session.
+
+The collector defers a pass while nested expression evaluation is active, preventing it from reclaiming values held only in C evaluation temporaries. In those cases reclamation occurs at the next safe statement or loop boundary. Deep object graphs beyond the collector safety depth are retained conservatively. Generic runtime allocations, module source buffers and parser-owned AST/token memory continue to use their existing cleanup paths. This is incremental automatic reclamation, not a tracing collector for every runtime allocation.
 
 ## Test suite
 
-Run the regression scripts from the repository root:
+Run every regression script from the repository root:
 
 ~~~sh
-sh tests/test_lexer.sh
-sh tests/test_parser.sh
-sh tests/test_functions.sh
-sh tests/test_ast_runtime.sh
-sh tests/test_arrays.sh
-sh tests/test_mutable_arrays.sh
-sh tests/test_for_loop.sh
-sh tests/test_range_loop.sh
-sh tests/test_loop_control.sh
-sh tests/test_math_builtins.sh
-sh tests/test_input.sh
-sh tests/test_type_conversion.sh
-sh tests/test_string_library.sh
-sh tests/test_file_handling.sh
-sh tests/test_error_handling.sh
-sh tests/test_modules.sh
-sh tests/test_repl.sh
-sh tests/test_classes.sh
-sh tests/test_inheritance.sh
-sh tests/test_interfaces.sh
+for test in tests/test_*.sh; do
+    sh "$test" || exit 1
+done
 ~~~
 
 GitHub Actions runs regression tests on pushes and pull requests to main. Local and CI results are separate checks; consult Actions for the status of a particular commit.

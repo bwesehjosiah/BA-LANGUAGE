@@ -88,6 +88,91 @@ static BalAstNode *parse_statement(Parser*p){
   if(take(p,BAL_T_IMPLEMENTS)){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected interface name");goto bad;}append(interfaces,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;while(take(p,BAL_T_COMMA)){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected interface name after comma");goto bad;}append(interfaces,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;}}
   append(n,interfaces);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;
  }
+
+ if(take(p,BAL_T_ENUM)){
+  n=node(BAL_N_ENUM,tok);
+  if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected enum name");goto bad;}
+  append(n,node(BAL_N_IDENTIFIER,*cur(p)));
+  p->pos++;
+
+  if(!take(p,BAL_T_LEFT_BRACE)){
+   fail(p,"expected '{' after enum name");goto bad;
+  }
+
+  BalAstNode *members=node(BAL_N_BLOCK,tok);
+  if(!members)goto bad;
+  append(n,members);
+  separators(p);
+
+  while(!is(p,BAL_T_RIGHT_BRACE)&&!is(p,BAL_T_EOF)&&!p->failed){
+   if(!is(p,BAL_T_IDENTIFIER)){
+    fail(p,"expected enum member name");goto bad;
+   }
+
+   append(members,node(BAL_N_IDENTIFIER,*cur(p)));
+   p->pos++;
+
+   if(take(p,BAL_T_COMMA)){
+    separators(p);
+    continue;
+   }
+
+   if(is(p,BAL_T_NEWLINE)){
+    separators(p);
+   }else if(!is(p,BAL_T_RIGHT_BRACE)){
+    fail(p,"expected a newline, comma, or '}' after enum member");
+    goto bad;
+   }
+  }
+
+  if(!take(p,BAL_T_RIGHT_BRACE)){
+   fail(p,"expected '}' to close enum declaration");goto bad;
+  }
+
+  if(!members->child){
+   fail(p,"enum must declare at least one member");goto bad;
+  }
+
+  return n;
+ }
+ if(take(p,BAL_T_SWITCH)){
+  n=node(BAL_N_SWITCH,tok);
+  a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;
+  separators(p);
+  if(!take(p,BAL_T_LEFT_BRACE)){fail(p,"expected '{' after switch expression");goto bad;}
+  int saw_default=0;
+  separators(p);
+  while(!is(p,BAL_T_RIGHT_BRACE)&&!is(p,BAL_T_EOF)&&!p->failed){
+   BalAstNode *arm=NULL,*body=NULL;
+   if(take(p,BAL_T_CASE)){
+    BalToken arm_token=*prev(p);
+    arm=node(BAL_N_CASE,arm_token);
+    a=parse_expr(p);if(!a){bal_ast_free(arm);goto bad;}append(arm,a);a=NULL;
+    if(!take(p,BAL_T_COLON)){fail(p,"expected ':' after case expression");bal_ast_free(arm);goto bad;}
+   }else if(take(p,BAL_T_DEFAULT)){
+    if(saw_default){fail(p,"switch can contain only one default case");goto bad;}
+    saw_default=1;
+    arm=node(BAL_N_DEFAULT,*prev(p));
+    if(!take(p,BAL_T_COLON)){fail(p,"expected ':' after default");bal_ast_free(arm);goto bad;}
+   }else{fail(p,"expected case, default, or '}' in switch");goto bad;}
+   body=node(BAL_N_BLOCK,arm->token);if(!body){bal_ast_free(arm);goto bad;}
+   separators(p);
+   while(!is(p,BAL_T_CASE)&&!is(p,BAL_T_DEFAULT)&&!is(p,BAL_T_RIGHT_BRACE)&&!is(p,BAL_T_EOF)&&!p->failed){
+    size_t before=p->pos;
+    BalAstNode *statement=parse_statement(p);
+    if(!statement){bal_ast_free(arm);bal_ast_free(body);goto bad;}
+    append(body,statement);
+    if(before==p->pos){fail(p,"parser made no progress in switch case");bal_ast_free(arm);bal_ast_free(body);goto bad;}
+    if(!is(p,BAL_T_CASE)&&!is(p,BAL_T_DEFAULT)&&!is(p,BAL_T_RIGHT_BRACE)&&!is(p,BAL_T_NEWLINE)&&!is(p,BAL_T_EOF)){
+     fail(p,"expected a newline before the next switch case");bal_ast_free(arm);bal_ast_free(body);goto bad;
+    }
+    separators(p);
+   }
+   append(arm,body);append(n,arm);
+  }
+  if(!take(p,BAL_T_RIGHT_BRACE)){fail(p,"expected '}' to close switch");goto bad;}
+  return n;
+ }
  if(take(p,BAL_T_INTERFACE)){n=node(BAL_N_INTERFACE,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected interface name");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;separators(p);int was=p->in_interface;p->in_interface=1;a=parse_block(p);p->in_interface=was;if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_TRY)){n=node(BAL_N_TRY_CATCH,tok);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);separators(p);if(!take(p,BAL_T_CATCH)){fail(p,"expected catch after try block");goto bad;}if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected error variable after catch");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_BREAK))return node(BAL_N_BREAK,tok);

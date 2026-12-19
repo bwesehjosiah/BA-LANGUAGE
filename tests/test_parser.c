@@ -22,6 +22,9 @@ int main(void){
  if(!check("let = 4\n",0))return 1;
  if(!check("show(1 + )\n",0))return 1;
  if(!check("if 1 > 0 {\n show(1)\n",0))return 1;
+ if(!check("switch value {\n case 1: show(1)\n case 2: show(2)\n default: show(0)\n}\n",1))return 1;
+ if(!check("switch value {\n default: show(0)\n default: show(1)\n}\n",0))return 1;
+ if(!check("switch value {\n case 1 show(1)\n}\n",0))return 1;
  puts("BAL parser tests passed.");
  return 0;
 }
