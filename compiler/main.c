@@ -358,11 +358,19 @@ void register_functions(char lines[][LINE_SIZE], int count) {
         *close_paren = '\0';
         char params[512];
         snprintf(params, sizeof(params), "%s", trim(open_paren + 1));
-        char *saveptr = NULL;
-        char *part = strtok_r(params, ",", &saveptr);
-        while (part && fn->param_count < 10) {
-            snprintf(fn->params[fn->param_count++], 100, "%s", trim(part));
-            part = strtok_r(NULL, ",", &saveptr);
+        /* Parse comma-separated parameters without POSIX strtok_r so the
+           compiler builds cleanly in strict C11 environments. */
+        char *part = params;
+        while (part && *part && fn->param_count < 10) {
+            char *comma = strchr(part, ',');
+            if (comma) *comma = '\0';
+
+            char *parameter = trim(part);
+            if (*parameter) {
+                snprintf(fn->params[fn->param_count++], 100, "%s", parameter);
+            }
+
+            part = comma ? comma + 1 : NULL;
         }
 
         int block_end = find_block_end(lines, i, count);
