@@ -12,7 +12,6 @@ let student_id = ""
 let student_name = ""
 let student_course = ""
 let student_level = ""
-let student_status = ""
 let student_record = map()
 let student_ids = []
 let current_id = ""
@@ -96,16 +95,16 @@ while choice != "0" {
                     show("3. Update level")
                     field_choice = trim(input("Choose a field: "))
 
-                    switch field_choice {
-                        case "1":
-                            student_name = trim(input("New full name: "))
-                            if student_name != "" {
-                                set(student_record, "name", student_name)
-                                show("Student name updated.")
-                            } else {
-                                show("Name cannot be empty.")
-                            }
-                        case "2":
+                    if field_choice == "1" {
+                        student_name = trim(input("New full name: "))
+                        if student_name != "" {
+                            set(student_record, "name", student_name)
+                            show("Student name updated.")
+                        } else {
+                            show("Name cannot be empty.")
+                        }
+                    } else {
+                        if field_choice == "2" {
                             student_course = trim(input("New course/department: "))
                             if student_course != "" {
                                 set(student_record, "course", student_course)
@@ -113,16 +112,19 @@ while choice != "0" {
                             } else {
                                 show("Course cannot be empty.")
                             }
-                        case "3":
-                            student_level = trim(input("New level: "))
-                            if student_level != "" {
-                                set(student_record, "level", student_level)
-                                show("Level updated.")
+                        } else {
+                            if field_choice == "3" {
+                                student_level = trim(input("New level: "))
+                                if student_level != "" {
+                                    set(student_record, "level", student_level)
+                                    show("Level updated.")
+                                } else {
+                                    show("Level cannot be empty.")
+                                }
                             } else {
-                                show("Level cannot be empty.")
+                                show("Invalid field selection.")
                             }
-                        default:
-                            show("Invalid field selection.")
+                        }
                     }
                 } else {
                     show("Cannot update a deleted student.")
