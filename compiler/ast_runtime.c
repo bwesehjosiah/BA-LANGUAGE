@@ -73,6 +73,10 @@ static void runtime_set_kind(void *memory, unsigned char kind) {
     RuntimeAllocation *block = runtime_find(memory);
     if (block) { block->info.kind = kind; block->info.marked = 0; }
 }
+static void runtime_release_header(RuntimeAllocation *block) {
+    /* GC holds the allocation header, while runtime_free() accepts payloads. */
+    free(block);
+}
 static void runtime_release_all(void) {
     while (runtime_allocations) {
         RuntimeAllocation *next = runtime_allocations->info.next;
@@ -249,7 +253,7 @@ static void runtime_collect_garbage(void) {
             runtime_free(object->properties);
             if (ast_live_object_count) ast_live_object_count--;
         }
-        free(block);
+        runtime_release_header(block);
     }
 }
 
