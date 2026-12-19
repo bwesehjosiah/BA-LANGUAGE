@@ -98,8 +98,12 @@ Map keys are strings. Current implementation safeguards include up to 256 map en
 - Math: sqrt, pow, abs, round, floor, ceil, min, max.
 - Conversion: to_number, to_string.
 - Strings: upper, lower, trim, contains, replace, split, join.
-- Input and files: input, read_file, write_file, append_file.
+- Input and files: input, file_exists, read_file, write_file, append_file.
 - Collections and helpers: length, push, pop, map, set, get, has_key, keys, is_object.
+
+### Student Management example
+
+Run `bal examples/student_management.bal` to use the console student manager. It supports adding, listing, searching, updating and soft-deleting records. Records persist in `students.db` in the current working directory, so run the program from a directory where you want that data file stored. The current `read_file()` runtime limit means this example database is limited to 500 characters. The `|` and `~` characters are reserved as storage separators in student fields.
 
 ### Error handling and modules
 

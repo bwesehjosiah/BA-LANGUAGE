@@ -644,6 +644,14 @@ static AstValue eval_call(BalAstNode *n) {
         }
         buffer[used]='\0'; return string_value(buffer);
     }
+    if(strcmp(name,"file_exists")==0) {
+        AstValue v[1];
+        if(!builtin_collect_args(args,v,1,name)||!require_string(v[0],name))return number_value(0);
+        FILE *file=fopen(v[0].text,"rb");
+        if(!file)return number_value(0);
+        fclose(file);
+        return number_value(1);
+    }
     if(strcmp(name,"read_file")==0) {
         AstValue v[1];
         if(!builtin_collect_args(args,v,1,name)||!require_string(v[0],name))return string_value("");
