@@ -38,6 +38,8 @@ jobs:
         run: sh tests/test_math_builtins.sh
       - name: Test interactive input
         run: sh tests/test_input.sh
+      - name: Test Student Management System
+        run: sh tests/test_student_management.sh
       - name: Test type conversions
         run: sh tests/test_type_conversion.sh
       - name: Test string library
