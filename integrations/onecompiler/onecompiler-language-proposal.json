@@ -1,0 +1,11 @@
+{
+  "displayName": "BA LANGUAGE (BAL)",
+  "languageKey": "bal",
+  "sourceExtension": ".bal",
+  "sourceFilename": "main.bal",
+  "interpreterExecutable": "bal",
+  "runCommand": ["bal", "main.bal"],
+  "syntaxCheckCommand": ["bal", "--check", "main.bal"],
+  "sourceRepository": "https://github.com/bwesehjosiah/BA-LANGUAGE",
+  "integrationStatus": "proposal-only"
+}
