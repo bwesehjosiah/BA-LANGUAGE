@@ -18,6 +18,11 @@ static int compiled_function_is_static[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_function_owner[BAL_BC_MAX_FUNCTIONS];
 static size_t compiling_function_index;
 static size_t compiled_function_count;
+static const BalAstNode *compiled_remembers[BAL_BC_MAX_FUNCTIONS];
+static BalToken compiled_remember_names[BAL_BC_MAX_FUNCTIONS];
+static size_t compiled_remember_count;
+static int collect_remembers(const BalAstNode *node, size_t depth);
+static int find_remember_function(const BalAstNode *node);
 static const BalAstNode *compiled_classes[BAL_BC_MAX_FUNCTIONS];
 static BalToken compiled_class_names[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_class_count;
@@ -198,9 +203,47 @@ static int decode_string_token(BalToken token, char output[BAL_BC_MAX_STRING]) {
     return 1;
 }
 
+static int collect_remembers(const BalAstNode *node, size_t depth) {
+    if (depth > 256) return 0;
+    for (const BalAstNode *current = node; current; current = current->next) {
+        if (current->kind == BAL_N_REMEMBER) {
+            const BalAstNode *name = current->child;
+            const BalAstNode *initial = name ? name->next : NULL;
+            const BalAstNode *body = initial ? initial->next : NULL;
+            if (!name || name->kind != BAL_N_IDENTIFIER || !initial || !body ||
+                body->kind != BAL_N_BLOCK || body->next ||
+                compiled_remember_count >= BAL_BC_MAX_FUNCTIONS) return 0;
+            compiled_remembers[compiled_remember_count] = current;
+            compiled_remember_names[compiled_remember_count++] = name->token;
+        }
+        if (current->child && !collect_remembers(current->child, depth + 1)) return 0;
+    }
+    return 1;
+}
+
+static int find_remember_function(const BalAstNode *node) {
+    for (size_t i = 0; i < compiled_remember_count; ++i)
+        if (compiled_remembers[i] == node) return (int)i;
+    return -1;
+}
+
 static int emit_expression(const BalAstNode *node, BalBytecode *program,
                            const LocalTable *locals, BalBytecodeCompileError *error) {
     if (!node) return compile_error(error, "missing expression node");
+
+    if (node->kind == BAL_N_REMEMBER) {
+        const BalAstNode *name = node->child;
+        const BalAstNode *initial = name ? name->next : NULL;
+        const BalAstNode *body = initial ? initial->next : NULL;
+        int remember_index = find_remember_function(node);
+        if (remember_index < 0 || !name || !initial || !body || body->next)
+            return compile_error(error, "malformed remembered function");
+        int function_index = (int)(compiled_function_count + (size_t)remember_index);
+        if (!emit_expression(initial, program, locals, error) ||
+            !bal_bytecode_emit(program, BAL_BC_MAKE_CLOSURE, function_index))
+            return error && error->message[0] ? 0 : compile_error(error, "remembered function creation failed");
+        return 1;
+    }
 
     if (node->kind == BAL_N_ARRAY) {
         size_t count = 0;
@@ -465,6 +508,19 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
             if (!emit_expression(argument, program, locals, error)) return 0;
             return bal_bytecode_emit(program, BAL_BC_ARRAY_LENGTH, 0) ||
                    compile_error(error, "bytecode instruction limit exceeded");
+        }
+        int callable_slot = find_local(locals, callee->token);
+        if (callable_slot >= 0) {
+            size_t argument_count = 0;
+            if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, callable_slot))
+                return compile_error(error, "closure load emission failed");
+            for (const BalAstNode *arg = args->child; arg; arg = arg->next) {
+                if (!emit_expression(arg, program, locals, error)) return 0;
+                argument_count++;
+            }
+            if (argument_count > 255) return compile_error(error, "remembered function argument limit exceeded");
+            return bal_bytecode_emit(program, BAL_BC_CALL_CLOSURE, (int)argument_count) ||
+                   compile_error(error, "remembered function call emission failed");
         }
         size_t function_index = compiled_function_count;
         for (size_t i = 0; i < compiled_function_count; ++i)
@@ -823,6 +879,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         return compile_error(error, "expected a BAL program or block");
     bal_bytecode_init(program);
     compiled_function_count = 0;
+    compiled_remember_count = 0;
     repeat_local_name_count = 0;
     loop_depth = 0;
     compiled_program_root = root;
@@ -993,6 +1050,8 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         }
     }
 
+    if (!collect_remembers(root, 0)) return compile_error(error, "remembered function nesting or count limit exceeded");
+
     /* Main-program local zero captures the most recent show result. */
     locals.base = 1;
     if (!emit_statements(root->child, program, &locals, error)) return 0;
@@ -1045,6 +1104,28 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             program->functions[added_function].owner_class = (int)compiled_function_owner[i];
             program->functions[added_function].method_name_string = name_constant;
         }
+    }
+
+    for (size_t ri = 0; ri < compiled_remember_count; ++ri) {
+        const BalAstNode *remember = compiled_remembers[ri];
+        const BalAstNode *capture_name = remember->child;
+        const BalAstNode *initial = capture_name ? capture_name->next : NULL;
+        const BalAstNode *body = initial ? initial->next : NULL;
+        LocalTable closure_locals = {0};
+        if (!capture_name || !body || body->kind != BAL_N_BLOCK ||
+            add_local(&closure_locals, capture_name->token) != 0)
+            return compile_error(error, "remembered function capture setup failed");
+        size_t entry = program->instruction_count;
+        if (!emit_statements(body->child, program, &closure_locals, error)) return 0;
+        int zero = bal_bytecode_add_constant(program, 0.0);
+        if (zero < 0 || !bal_bytecode_emit(program, BAL_BC_CONSTANT, zero) ||
+            !bal_bytecode_emit(program, BAL_BC_RETURN, 0))
+            return compile_error(error, "remembered function return emission failed");
+        int added = bal_bytecode_add_function(program, entry, program->instruction_count,
+                                              0, closure_locals.count);
+        if (added < 0 || (size_t)added != compiled_function_count + ri)
+            return compile_error(error, "remembered function metadata allocation failed");
+        program->functions[added].is_closure = 1;
     }
 
     char verify_error[128];

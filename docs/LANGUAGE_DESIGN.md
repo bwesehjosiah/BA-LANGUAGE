@@ -75,11 +75,17 @@ small stateful-function feature, not yet a general lexical-closure system.
 
 The bytecode compiler and VM also support first-assignment variable creation
 and `repeat` loops. Bytecode repeat counts are checked at runtime for whole
-numbers from 0 through 100000. The AST runtime remains ahead of the VM for some features: `remember`
-callables are still in progress. The bytecode VM supports array and inclusive
-ascending/descending numeric `for-in` loops, plus nested `break` and `continue`
-in `while`, `repeat`, and `for` loops. Bytecode array mutation methods support
-`add`, `append`, and `remove` for array values.
+numbers from 0 through 100000. The bytecode VM supports the single-state
+`remember` callable form. Each remembered function owns an independent
+captured value that persists across zero-argument calls. Captured values may
+include numbers, strings, arrays, maps, or objects. This is intentionally
+narrower than general lexical closures: it captures only the explicitly named
+state variable, and does not capture arbitrary surrounding locals or accept
+parameters. General nested function closures and upvalue capture remain future
+work. The VM also supports
+array and inclusive ascending/descending numeric `for-in` loops, plus nested
+`break` and `continue` in `while`, `repeat`, and `for` loops. Bytecode array
+mutation methods support `add`, `append`, and `remove` for array values.
 
 ## Design principles
 

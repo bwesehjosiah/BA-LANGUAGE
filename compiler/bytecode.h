@@ -62,7 +62,9 @@ typedef enum {
     BAL_BC_REPEAT_CHECK,
     BAL_BC_ARRAY_APPEND,
     BAL_BC_ARRAY_REMOVE,
-    BAL_BC_RANGE_CHECK
+    BAL_BC_RANGE_CHECK,
+    BAL_BC_MAKE_CLOSURE,
+    BAL_BC_CALL_CLOSURE
 } BalOpcode;
 
 typedef struct {
@@ -81,6 +83,7 @@ typedef struct {
     int is_static;
     int is_private;
     int is_protected;
+    int is_closure;
 } BalBytecodeFunction;
 
 typedef struct { int owner_class; int name_string; int is_static; int is_private; int is_protected; } BalBytecodeField;
@@ -102,8 +105,8 @@ typedef struct {
     size_t field_count;
 } BalBytecode;
 
-typedef enum { BAL_VM_NUMBER, BAL_VM_STRING, BAL_VM_ARRAY, BAL_VM_MAP, BAL_VM_OBJECT } BalVmValueType;
-typedef struct { BalVmValueType type; double number; int array_id; int map_id; int object_id; char string[BAL_BC_MAX_STRING]; } BalVmValue;
+typedef enum { BAL_VM_NUMBER, BAL_VM_STRING, BAL_VM_ARRAY, BAL_VM_MAP, BAL_VM_OBJECT, BAL_VM_CLOSURE } BalVmValueType;
+typedef struct { BalVmValueType type; double number; int array_id; int map_id; int object_id; int closure_id; char string[BAL_BC_MAX_STRING]; } BalVmValue;
 typedef struct { double value; BalVmValueType type; char string[BAL_BC_MAX_STRING]; char error[128]; } BalVmResult;
 
 void bal_bytecode_init(BalBytecode *program);

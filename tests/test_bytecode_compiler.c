@@ -157,6 +157,11 @@ int main(void) {
     if (!run_program("function repeated_sum(n) {\n total = 0\n repeat n { total = total + 2 }\n return total\n}\nshow(repeated_sum(5))\n", 10.0)) { puts("repeat loop inside function failed"); return 1; }
     if (!fails_program("repeat 1.5 { show(1) }\nshow(0)\n")) { puts("fractional repeat count was accepted"); return 1; }
     if (!run_program("total = 0\nrepeat 6 {\n total = total + 1\n if total == 2 { continue }\n if total == 5 { break }\n}\nshow(total)\n", 5.0)) { puts("repeat break/continue failed"); return 1; }
+    if (!run_program("counter = remember count = 0 {\n count = count + 1\n return count\n}\nshow(counter() + counter() + counter())\n", 6.0)) { puts("remember closure state persistence failed"); return 1; }
+    if (!run_program("first = remember value = 0 {\n value = value + 1\n return value\n}\nsecond = remember value = 10 {\n value = value + 2\n return value\n}\nshow(first() + second() + first())\n", 15.0)) { puts("remember closures do not have isolated state"); return 1; }
+    if (!run_program("counter = remember total = 4 {\n total = total * 2\n return total\n}\nshow(counter())\n", 8.0)) { puts("remember closure initial capture failed"); return 1; }
+    if (!run_program("message = remember text = \"A\" {\n text = text + \"B\"\n return text\n}\nshow(message() == \"AB\")\n", 1.0)) { puts("remember closure string capture failed"); return 1; }
+    if (!fails_program("counter = remember count = 0 {\n count = count + 1\n return count\n}\nshow(counter(1))\n")) { puts("remember closure accepted arguments"); return 1; }
     if (!run_program("i = 0\ntotal = 0\nwhile i < 6 {\n i = i + 1\n if i == 2 { continue }\n if i == 5 { break }\n total = total + i\n}\nshow(total)\n", 8.0)) { puts("while break/continue failed"); return 1; }
     if (!run_program("i = 0\ntotal = 0\nwhile i < 3 {\n i = i + 1\n j = 0\n while j < 3 {\n  j = j + 1\n  if j == 2 { break }\n  total = total + 1\n }\n}\nshow(total)\n", 3.0)) { puts("nested loop break scope failed"); return 1; }
     if (!rejects_program("break\nshow(1)\n")) { puts("break outside loop was accepted"); return 1; }
