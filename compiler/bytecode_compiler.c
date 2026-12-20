@@ -14,6 +14,9 @@ static const BalAstNode *compiled_functions[BAL_BC_MAX_FUNCTIONS];
 static BalToken compiled_function_names[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_function_arities[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_function_count;
+static const BalAstNode *compiled_classes[BAL_BC_MAX_FUNCTIONS];
+static BalToken compiled_class_names[BAL_BC_MAX_FUNCTIONS];
+static size_t compiled_class_count;
 
 static int compile_error(BalBytecodeCompileError *error, const char *message) {
     if (error) snprintf(error->message, sizeof(error->message), "%s", message);
@@ -145,6 +148,42 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         const char *builtin = callee->token.start;
         size_t builtin_len = callee->token.length;
         size_t argc = 0; for (const BalAstNode *a = args->child; a; a = a->next) argc++;
+        size_t class_index = compiled_class_count;
+        for (size_t i = 0; i < compiled_class_count; ++i)
+            if (same_name(compiled_class_names[i], callee->token)) { class_index = i; break; }
+        if (class_index < compiled_class_count) {
+            if (args->child) return compile_error(error, "bytecode class subset currently supports field-only classes without constructor arguments");
+            const BalAstNode *class_node = compiled_classes[class_index];
+            const BalAstNode *class_name = class_node->child;
+            const BalAstNode *interfaces = class_name ? class_name->next : NULL;
+            const BalAstNode *body = interfaces ? interfaces->next : NULL;
+            if (!interfaces || interfaces->kind != BAL_N_INTERFACES || interfaces->child ||
+                !body || body->kind != BAL_N_BLOCK || body->next)
+                return compile_error(error, "bytecode classes currently do not support inheritance or interfaces");
+            if (!bal_bytecode_emit(program, BAL_BC_OBJECT_NEW, 0))
+                return compile_error(error, "bytecode instruction limit exceeded");
+            for (const BalAstNode *field = body->child; field; field = field->next) {
+                if (field->kind != BAL_N_LET || field->is_static || field->visibility != 0)
+                    return compile_error(error, "bytecode classes currently support public instance fields only");
+                const BalAstNode *field_name = field->child;
+                const BalAstNode *initial = field_name ? field_name->next : NULL;
+                if (!field_name || field_name->kind != BAL_N_IDENTIFIER || !initial || initial->next ||
+                    (initial->kind != BAL_N_NUMBER && initial->kind != BAL_N_STRING))
+                    return compile_error(error, "bytecode class fields require number or string literal defaults");
+                char key[BAL_BC_MAX_STRING];
+                if (!field_name->token.start || field_name->token.length == 0 || field_name->token.length >= sizeof(key))
+                    return compile_error(error, "invalid class field name");
+                memcpy(key, field_name->token.start, field_name->token.length); key[field_name->token.length] = '\0';
+                int key_constant = bal_bytecode_add_string(program, key);
+                if (key_constant < 0 || !bal_bytecode_emit(program, BAL_BC_DUP, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_STRING_CONSTANT, key_constant) ||
+                    !emit_expression(initial, program, locals, error) ||
+                    !bal_bytecode_emit(program, BAL_BC_OBJECT_SET, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_POP, 0))
+                    return error && error->message[0] ? 0 : compile_error(error, "class field initialization emission failed");
+            }
+            return 1;
+        }
         BalOpcode map_opcode; int is_map_builtin = 1; size_t expected = 0;
         if (builtin_len == 3 && memcmp(builtin, "map", 3) == 0) { map_opcode = BAL_BC_MAP_NEW; expected = 0; }
         else if (builtin_len == 3 && memcmp(builtin, "set", 3) == 0) { map_opcode = BAL_BC_MAP_SET; expected = 3; }
@@ -340,7 +379,7 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if(!emit_statements(body->child,program,locals,error)) return 0;
             if(!bal_bytecode_emit(program,BAL_BC_JUMP,(int)loop_start)) return compile_error(error,"bytecode instruction limit exceeded");
             program->instructions[exit_jump].operand=(int)program->instruction_count;
-        } else if (statement->kind == BAL_N_FUNCTION) {
+        } else if (statement->kind == BAL_N_FUNCTION || statement->kind == BAL_N_CLASS) {
             continue;
         } else return compile_error(error,"unsupported statement in bytecode program");
     }
@@ -382,6 +421,26 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         compiled_function_names[compiled_function_count] = name->token;
         compiled_function_arities[compiled_function_count] = arity;
         compiled_function_count++;
+    }
+
+    compiled_class_count = 0;
+    for (const BalAstNode *node = root->child; node; node = node->next) {
+        if (node->kind != BAL_N_CLASS) continue;
+        const BalAstNode *name = node->child;
+        const BalAstNode *interfaces = name ? name->next : NULL;
+        const BalAstNode *body = interfaces ? interfaces->next : NULL;
+        if (!name || name->kind != BAL_N_IDENTIFIER || !interfaces ||
+            interfaces->kind != BAL_N_INTERFACES || !body || body->kind != BAL_N_BLOCK ||
+            body->next || node->is_abstract)
+            return compile_error(error, "malformed or abstract bytecode class declaration");
+        if (compiled_class_count >= BAL_BC_MAX_FUNCTIONS)
+            return compile_error(error, "bytecode class limit exceeded");
+        for (size_t i = 0; i < compiled_class_count; ++i)
+            if (same_name(compiled_class_names[i], name->token))
+                return compile_error(error, "duplicate bytecode class declaration");
+        compiled_classes[compiled_class_count] = node;
+        compiled_class_names[compiled_class_count] = name->token;
+        compiled_class_count++;
     }
 
     /* Main-program local zero captures the most recent show result. */

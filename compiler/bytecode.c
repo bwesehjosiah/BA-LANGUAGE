@@ -85,6 +85,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_MAP_HAS_KEY: return "MAP_HAS_KEY";
         case BAL_BC_MAP_KEYS: return "MAP_KEYS";
         case BAL_BC_POP: return "POP";
+        case BAL_BC_DUP: return "DUP";
         case BAL_BC_OBJECT_NEW: return "OBJECT_NEW";
         case BAL_BC_OBJECT_SET: return "OBJECT_SET";
         case BAL_BC_OBJECT_GET: return "OBJECT_GET";
@@ -157,6 +158,10 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
             case BAL_BC_POP:
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
                 next--;
+                break;
+            case BAL_BC_DUP:
+                if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
+                next++;
                 break;
             case BAL_BC_OBJECT_NEW:
                 next++;
@@ -342,6 +347,11 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
             }
             case BAL_BC_POP:
                 stack_count--;
+                break;
+            case BAL_BC_DUP:
+                if (stack_count >= BAL_BC_MAX_STACK) { snprintf(result->error, sizeof(result->error), "%s", "operand stack overflow"); return 0; }
+                stack[stack_count] = stack[stack_count - 1];
+                stack_count++;
                 break;
             case BAL_BC_OBJECT_NEW:
                 if (object_count >= BAL_BC_MAX_OBJECTS) { snprintf(result->error, sizeof(result->error), "%s", "object storage limit exceeded"); return 0; }

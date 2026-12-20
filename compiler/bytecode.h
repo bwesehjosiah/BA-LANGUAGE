@@ -48,6 +48,7 @@ typedef enum {
     BAL_BC_MAP_HAS_KEY,
     BAL_BC_MAP_KEYS,
     BAL_BC_POP,
+    BAL_BC_DUP,
     BAL_BC_OBJECT_NEW,
     BAL_BC_OBJECT_SET,
     BAL_BC_OBJECT_GET,
