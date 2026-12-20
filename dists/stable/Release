@@ -2,10 +2,10 @@ Origin: BA-LANGUAGE
 Label: BA LANGUAGE
 Suite: stable
 Codename: stable
-Date: Sun, 20 Dec 2026 11:43:58 +0000
+Date: Sun, 20 Dec 2026 11:50:45 +0000
 Architectures: aarch64
 Components: main
 Description: BA LANGUAGE Termux packages
 SHA256:
- e3ba3a4a7d687f27188b22e745efdb080d14b0c2890ed0bf99b894417c0b2852 375 main/binary-aarch64/Packages
- c8ad834e8a0a0bf1706388dad47203f504119fe4a18f737f15362721e7c97c9a 302 main/binary-aarch64/Packages.gz
+ 5edc928d396ad8ae57dbd04d619e68c82febcdc3ea7566ec1845ca7f5de9f1c1 375 main/binary-aarch64/Packages
+ 8d7fd386f69b8a13b7ebfcf391e3f3d5789ef7e088153b8d25540e32aa1c4311 301 main/binary-aarch64/Packages.gz
