@@ -27,6 +27,12 @@ static const BalAstNode *compiled_classes[BAL_BC_MAX_FUNCTIONS];
 static BalToken compiled_class_names[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_class_count;
 static const BalAstNode *compiled_program_root;
+#define BAL_BC_MAX_ENUMS 64
+static BalToken compiled_enum_names[BAL_BC_MAX_ENUMS];
+static const BalAstNode *compiled_enum_nodes[BAL_BC_MAX_ENUMS];
+static size_t compiled_enum_count;
+static int same_name(BalToken a, BalToken b);
+static int find_enum_index(BalToken name) { for (size_t i=0;i<compiled_enum_count;i++) if (same_name(compiled_enum_names[i],name)) return (int)i; return -1; }
 static int compile_error(BalBytecodeCompileError *error, const char *message);
 static int add_local(LocalTable *locals, BalToken name);
 static int find_local(const LocalTable *locals, BalToken name);
@@ -276,6 +282,22 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         const BalAstNode *property = receiver ? receiver->next : NULL;
         if (!receiver || !property || property->kind != BAL_N_IDENTIFIER || property->next)
             return compile_error(error, "malformed object property access");
+        int enum_index = receiver->kind == BAL_N_IDENTIFIER ? find_enum_index(receiver->token) : -1;
+        if (enum_index >= 0) {
+            const BalAstNode *enum_name = compiled_enum_nodes[enum_index]->child;
+            const BalAstNode *members = enum_name ? enum_name->next : NULL;
+            int found = 0;
+            for (const BalAstNode *member = members ? members->child : NULL; member; member = member->next)
+                if (same_name(member->token, property->token)) { found = 1; break; }
+            if (!found) return compile_error(error, "unknown member in bytecode enum");
+            char encoded[BAL_BC_MAX_STRING];
+            if (!enum_name || enum_name->token.length + property->token.length + 2 >= sizeof(encoded)) return compile_error(error, "bytecode enum member name is too long");
+            memcpy(encoded, enum_name->token.start, enum_name->token.length); encoded[enum_name->token.length]='.';
+            memcpy(encoded+enum_name->token.length+1, property->token.start, property->token.length); encoded[enum_name->token.length+1+property->token.length]='\0';
+            int constant = bal_bytecode_add_string(program, encoded);
+            if (constant < 0 || !bal_bytecode_emit(program, BAL_BC_ENUM_CONSTANT, constant)) return compile_error(error, "bytecode enum constant emission failed");
+            return 1;
+        }
         int static_class = receiver->kind == BAL_N_IDENTIFIER ? find_class_index(receiver->token) : -1;
         char key[BAL_BC_MAX_STRING];
         if (!property->token.start || property->token.length == 0 || property->token.length >= sizeof(key))
@@ -976,7 +998,7 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if (!locals->base)
                 return compile_error(error, "nested functions and closures are not supported by the bytecode compiler yet");
             continue;
-        } else if (statement->kind == BAL_N_CLASS || statement->kind == BAL_N_INTERFACE) {
+        } else if (statement->kind == BAL_N_CLASS || statement->kind == BAL_N_INTERFACE || statement->kind == BAL_N_ENUM) {
             continue;
         } else return compile_error(error,"unsupported statement in bytecode program");
     }
@@ -1093,6 +1115,25 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
     repeat_local_name_count = 0;
     loop_depth = 0;
     compiled_program_root = root;
+
+    /* Collect enum declarations before compiling member expressions. */
+    compiled_enum_count = 0;
+    for (const BalAstNode *node = root->child; node; node = node->next) {
+        if (node->kind != BAL_N_ENUM) continue;
+        const BalAstNode *name = node->child;
+        const BalAstNode *members = name ? name->next : NULL;
+        if (!name || name->kind != BAL_N_IDENTIFIER || !members || members->kind != BAL_N_BLOCK || members->next || !members->child)
+            return compile_error(error, "malformed bytecode enum declaration");
+        if (compiled_enum_count >= BAL_BC_MAX_ENUMS) return compile_error(error, "bytecode enum limit exceeded");
+        if (find_enum_index(name->token) >= 0) return compile_error(error, "duplicate bytecode enum declaration");
+        for (const BalAstNode *m = members->child; m; m=m->next) {
+            if (m->kind != BAL_N_IDENTIFIER) return compile_error(error, "invalid bytecode enum member");
+            for (const BalAstNode *prior=members->child; prior!=m; prior=prior->next)
+                if (same_name(prior->token,m->token)) return compile_error(error, "duplicate bytecode enum member");
+        }
+        compiled_enum_names[compiled_enum_count]=name->token;
+        compiled_enum_nodes[compiled_enum_count++]=node;
+    }
 
     /* Collect declarations first so calls may be forward or recursive. */
     for (const BalAstNode *node = root->child; node; node = node->next) {

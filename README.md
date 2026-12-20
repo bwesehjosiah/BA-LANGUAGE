@@ -90,7 +90,7 @@ switch score {
 }
 ~~~
 
-A switch evaluates its selector once and runs the body of the first matching `case`. The optional `default` body runs when no case matches. A switch may contain at most one `default`; cases do not fall through. `break` exits the nearest switch or loop. `continue` targets an enclosing loop, including when it appears inside a switch nested in that loop. Switch cases support numeric, string and enum values.
+A switch evaluates its selector once and runs the body of the first matching `case`. The optional `default` body runs when no case matches. A switch may contain at most one `default`; cases do not fall through. `break` exits the nearest switch or loop. `continue` targets an enclosing loop, including when it appears inside a switch nested in that loop. Switch cases support numeric, string and enum values. Enum values keep their type identity in the bytecode VM, print as `EnumName.MEMBER`, and compare by both enum name and member; they are distinct from ordinary strings.
 
 ### Functions
 

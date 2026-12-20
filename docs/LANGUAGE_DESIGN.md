@@ -107,6 +107,7 @@ The current native AST runtime includes:
 - Functions, parameters, return values, nested calls and local-variable restoration.
 - Conditional and while loops; for-in and inclusive ascending/descending numeric ranges.
 - switch/case/default selection for numeric, string and enum values; first-match execution with no fall-through.
+- enum declarations and typed enum members in the bytecode VM; enum values preserve enum/member identity through locals, arrays, function returns, printing, equality, and switch selection.
 - break and continue, including nested loop handling and switch/loop control contexts.
 - Arrays, indexing, mutation, push, pop and length.
 - String-keyed maps with map, set, get, has_key and keys.

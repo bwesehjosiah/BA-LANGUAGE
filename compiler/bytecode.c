@@ -32,6 +32,7 @@ static void print_vm_value(const BalVmValue *value,
     switch (value->type) {
         case BAL_VM_NUMBER: printf("%g", value->number); break;
         case BAL_VM_STRING: printf("%s", value->string); break;
+        case BAL_VM_ENUM: printf("%s", value->string); break;
         case BAL_VM_ARRAY:
             if (value->array_id < 0 || (size_t)value->array_id >= array_count) { printf("[]"); break; }
             printf("[");
@@ -87,7 +88,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_PRINT) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_ENUM_CONSTANT) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -151,6 +152,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_TRY_BEGIN: return "TRY_BEGIN";
         case BAL_BC_TRY_END: return "TRY_END";
         case BAL_BC_PRINT: return "PRINT";
+        case BAL_BC_ENUM_CONSTANT: return "ENUM_CONSTANT";
         default: return "UNKNOWN";
     }
 }
@@ -176,10 +178,11 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_PRINT)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_ENUM_CONSTANT)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
+            case BAL_BC_ENUM_CONSTANT:
                 if (in.operand < 0 || (size_t)in.operand >= program->string_count) return set_error(error, error_size, "string constant index out of range");
                 next++;
                 break;
@@ -512,7 +515,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 stack_count++;
                 break;
             case BAL_BC_STRING_CONSTANT:
-                stack[stack_count].type = BAL_VM_STRING;
+            case BAL_BC_ENUM_CONSTANT:
+                stack[stack_count].type = in.opcode == BAL_BC_ENUM_CONSTANT ? BAL_VM_ENUM : BAL_VM_STRING;
                 memcpy(stack[stack_count].string, program->strings[in.operand], BAL_BC_MAX_STRING);
                 stack_count++;
                 break;
@@ -538,7 +542,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 result->output_count++;
                 result->type = value.type;
                 if (value.type == BAL_VM_NUMBER) { result->value = value.number; printf("%g\n", value.number); }
-                else if (value.type == BAL_VM_STRING) { memcpy(result->string, value.string, sizeof(result->string)); printf("%s\n", value.string); }
+                else if (value.type == BAL_VM_STRING || value.type == BAL_VM_ENUM) { memcpy(result->string, value.string, sizeof(result->string)); printf("%s\n", value.string); }
                 else { print_vm_value(&value, arrays, array_count, maps, map_count,
                                       objects, object_count, 0); printf("\n"); }
                 break;
@@ -836,8 +840,15 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
             case BAL_BC_EQUAL: case BAL_BC_NOT_EQUAL: case BAL_BC_LESS:
             case BAL_BC_LESS_EQUAL: case BAL_BC_GREATER: case BAL_BC_GREATER_EQUAL:
                 { BalVmValue rhs = stack[--stack_count]; BalVmValue *lhs = &stack[stack_count - 1]; int cmp;
+                if ((lhs->type == BAL_VM_ENUM || rhs.type == BAL_VM_ENUM) &&
+                    (in.opcode != BAL_BC_EQUAL && in.opcode != BAL_BC_NOT_EQUAL)) {
+                    snprintf(result->error, sizeof(result->error), "%s", "only equality comparisons are supported for enum values"); goto vm_raise;
+                }
+                if ((lhs->type == BAL_VM_ENUM) != (rhs.type == BAL_VM_ENUM)) {
+                    snprintf(result->error, sizeof(result->error), "%s", "cannot compare an enum value with a non-enum value"); goto vm_raise;
+                }
                 if (lhs->type != rhs.type) { if (in.opcode != BAL_BC_EQUAL && in.opcode != BAL_BC_NOT_EQUAL) { snprintf(result->error, sizeof(result->error), "%s", "ordering comparison requires numbers"); goto vm_raise; } cmp = 1; }
-                else if (lhs->type == BAL_VM_STRING) cmp = strcmp(lhs->string, rhs.string);
+                else if (lhs->type == BAL_VM_STRING || lhs->type == BAL_VM_ENUM) cmp = strcmp(lhs->string, rhs.string);
                 else if (lhs->type == BAL_VM_ARRAY) cmp = (lhs->array_id > rhs.array_id) - (lhs->array_id < rhs.array_id);
                 else if (lhs->type == BAL_VM_MAP) cmp = (lhs->map_id > rhs.map_id) - (lhs->map_id < rhs.map_id);
                 else if (lhs->type == BAL_VM_OBJECT) cmp = (lhs->object_id > rhs.object_id) - (lhs->object_id < rhs.object_id);
@@ -915,7 +926,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 if (frame_count == 0) {
                     result->type = returned.type;
                     if (returned.type == BAL_VM_NUMBER) result->value = returned.number;
-                    else if (returned.type == BAL_VM_STRING) memcpy(result->string, returned.string, BAL_BC_MAX_STRING);
+                    else if (returned.type == BAL_VM_STRING || returned.type == BAL_VM_ENUM) memcpy(result->string, returned.string, BAL_BC_MAX_STRING);
                     return 1;
                 }
                 size_t return_ip = frames[frame_count].return_ip;
