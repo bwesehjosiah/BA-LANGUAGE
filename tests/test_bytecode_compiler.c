@@ -106,6 +106,16 @@ static int rejects_program(const char *source) {
     return rejected;
 }
 
+static int fails_program(const char *source) {
+    BalTokenList tokens = {0}; BalAstNode *root = NULL; BalParseError parse_error;
+    BalBytecodeCompileError compile_error; BalBytecode program; BalVmResult result; BalLexError lex_error;
+    if (!bal_lex(source, &tokens, &lex_error)) return 0;
+    if (!bal_parse(&tokens, &root, &parse_error)) { bal_tokens_free(&tokens); return 0; }
+    int compiled = bal_bytecode_compile_program(root, &program, &compile_error);
+    int failed = compiled && !bal_vm_execute(&program, &result);
+    bal_ast_free(root); bal_tokens_free(&tokens); return failed;
+}
+
 static int run_string_program(const char *source, const char *expected) {
     BalTokenList tokens = {0}; BalAstNode *root = NULL; BalParseError parse_error;
     BalBytecodeCompileError compile_error; BalBytecode program; BalVmResult result; BalLexError lex_error;
@@ -190,6 +200,9 @@ int main(void) {
     if (!run_program("interface Scorable {\n function score()\n}\nclass Base {\n function score() { return 40 }\n}\nclass Child extends Base implements Scorable {\n}\nlet child = Child()\nshow(child.score() + 2)\n", 42.0)) { puts("inherited interface implementation failed"); return 1; }
     if (!rejects_program("interface Printable {\n function print(value)\n}\nclass Report implements Printable {\n}\nshow(1)\n")) { puts("missing interface method was accepted"); return 1; }
     if (!rejects_program("interface Printable {\n function print(value)\n}\nclass Report implements Printable {\n function print() { return 1 }\n}\nshow(1)\n")) { puts("wrong interface method arity was accepted"); return 1; }
+    if (!run_program("class Calculator {\n static function add(a, b) { return a + b }\n}\nshow(Calculator.add(19, 23))\n", 42.0)) { puts("static method call failed"); return 1; }
+    if (!run_program("class Parent {\n static function value() { return 40 }\n}\nclass Child extends Parent {\n}\nshow(Child.value() + 2)\n", 42.0)) { puts("inherited static method call failed"); return 1; }
+    if (!fails_program("class Calculator {\n static function add(a, b) { return a + b }\n}\nlet calc = Calculator()\nshow(calc.add(1, 2))\n")) { puts("static method was callable through an instance"); return 1; }
     puts("BAL AST-to-bytecode compiler and local variable tests passed.");
     return 0;
 }

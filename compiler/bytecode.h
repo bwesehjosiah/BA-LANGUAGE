@@ -55,7 +55,8 @@ typedef enum {
     BAL_BC_OBJECT_GET,
     BAL_BC_OBJECT_HAS_PROPERTY,
     BAL_BC_OBJECT_SET_CLASS,
-    BAL_BC_METHOD_CALL
+    BAL_BC_METHOD_CALL,
+    BAL_BC_STATIC_METHOD_CALL
 } BalOpcode;
 
 typedef struct {
@@ -71,6 +72,7 @@ typedef struct {
     int owner_class;
     int method_name_string;
     int is_method;
+    int is_static;
 } BalBytecodeFunction;
 
 typedef struct {

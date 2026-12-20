@@ -39,7 +39,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_METHOD_CALL) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_STATIC_METHOD_CALL) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -50,7 +50,7 @@ int bal_bytecode_add_function(BalBytecode *program, size_t entry, size_t end,
         arity > local_count || local_count > BAL_BC_MAX_LOCALS ||
         entry >= end || end > BAL_BC_MAX_INSTRUCTIONS) return -1;
     size_t index = program->function_count++;
-    program->functions[index] = (BalBytecodeFunction){entry, end, local_count, arity, -1, -1, 0};
+    program->functions[index] = (BalBytecodeFunction){entry, end, local_count, arity, -1, -1, 0, 0};
     return (int)index;
 }
 
@@ -92,6 +92,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_OBJECT_HAS_PROPERTY: return "OBJECT_HAS_PROPERTY";
         case BAL_BC_OBJECT_SET_CLASS: return "OBJECT_SET_CLASS";
         case BAL_BC_METHOD_CALL: return "METHOD_CALL";
+        case BAL_BC_STATIC_METHOD_CALL: return "STATIC_METHOD_CALL";
         default: return "UNKNOWN";
     }
 }
@@ -117,7 +118,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_METHOD_CALL)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_STATIC_METHOD_CALL)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -176,6 +177,16 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
                 int name_index = in.operand >> 8;
                 if (in.operand < 0 || name_index < 0 || (size_t)name_index >= program->string_count || depth[ip] < argc + 1) return set_error(error, error_size, "invalid method call site");
                 next -= argc;
+                break;
+            }
+            case BAL_BC_STATIC_METHOD_CALL: {
+                int argc = in.operand & 255;
+                int name_index = (in.operand >> 8) & 255;
+                int class_index = in.operand >> 16;
+                if (in.operand < 0 || class_index < 0 || (size_t)class_index >= program->class_count ||
+                    name_index < 0 || (size_t)name_index >= program->string_count || depth[ip] < argc)
+                    return set_error(error, error_size, "invalid static method call site");
+                next += 1 - argc;
                 break;
             }
             case BAL_BC_OBJECT_SET:
@@ -391,7 +402,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 while (class_id >= 0) {
                     for (size_t fi = 0; fi < program->function_count; ++fi) {
                         const BalBytecodeFunction *candidate = &program->functions[fi];
-                        if (candidate->is_method && candidate->owner_class == class_id && strcmp(program->strings[candidate->method_name_string], program->strings[name_index]) == 0) { method_index = (int)fi; break; }
+                        if (candidate->is_method && !candidate->is_static && candidate->owner_class == class_id && strcmp(program->strings[candidate->method_name_string], program->strings[name_index]) == 0) { method_index = (int)fi; break; }
                     }
                     if (method_index >= 0) break;
                     class_id = program->class_parents[class_id];
@@ -403,6 +414,32 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
                 callee->return_ip = ip + 1; callee->stack_base = base; callee->function_index = (size_t)method_index;
                 for (size_t ai = 0; ai < fn->arity; ++ai) callee->locals[ai] = stack[base + ai];
+                stack_count = base; frame_count++; ip = fn->entry; continue;
+            }
+            case BAL_BC_STATIC_METHOD_CALL: {
+                size_t argc = (size_t)(in.operand & 255);
+                size_t name_index = (size_t)((in.operand >> 8) & 255);
+                int class_id = in.operand >> 16;
+                int method_index = -1;
+                while (class_id >= 0) {
+                    for (size_t fi = 0; fi < program->function_count; ++fi) {
+                        const BalBytecodeFunction *candidate = &program->functions[fi];
+                        if (candidate->is_method && candidate->is_static && candidate->owner_class == class_id &&
+                            strcmp(program->strings[candidate->method_name_string], program->strings[name_index]) == 0) {
+                            method_index = (int)fi; break;
+                        }
+                    }
+                    if (method_index >= 0) break;
+                    class_id = program->class_parents[class_id];
+                }
+                if (method_index < 0) { snprintf(result->error, sizeof(result->error), "static method '%s' not found", program->strings[name_index]); return 0; }
+                const BalBytecodeFunction *fn = &program->functions[method_index];
+                if (fn->arity != argc) { snprintf(result->error, sizeof(result->error), "static method '%s' argument count mismatch", program->strings[name_index]); return 0; }
+                if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); return 0; }
+                size_t base = stack_count - argc;
+                BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
+                callee->return_ip = ip + 1; callee->stack_base = base; callee->function_index = (size_t)method_index;
+                for (size_t ai = 0; ai < argc; ++ai) callee->locals[ai] = stack[base + ai];
                 stack_count = base; frame_count++; ip = fn->entry; continue;
             }
             case BAL_BC_OBJECT_SET: {

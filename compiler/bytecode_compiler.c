@@ -14,6 +14,7 @@ static const BalAstNode *compiled_functions[BAL_BC_MAX_FUNCTIONS];
 static BalToken compiled_function_names[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_function_arities[BAL_BC_MAX_FUNCTIONS];
 static int compiled_function_is_method[BAL_BC_MAX_FUNCTIONS];
+static int compiled_function_is_static[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_function_owner[BAL_BC_MAX_FUNCTIONS];
 static size_t compiling_function_index;
 static size_t compiled_function_count;
@@ -90,7 +91,7 @@ static int find_method_in_class_chain(size_t class_index, BalToken name) {
     int current = (int)class_index;
     while (current >= 0) {
         for (size_t i = 0; i < compiled_function_count; ++i)
-            if (compiled_function_is_method[i] && compiled_function_owner[i] == (size_t)current &&
+            if (compiled_function_is_method[i] && !compiled_function_is_static[i] && compiled_function_owner[i] == (size_t)current &&
                 same_name(compiled_function_names[i], name)) return (int)i;
         current = parent_class_index((size_t)current);
     }
@@ -202,6 +203,23 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         if (!receiver || !method || method->kind != BAL_N_IDENTIFIER || !args ||
             args->kind != BAL_N_ARGUMENTS || args->next)
             return compile_error(error, "malformed instance method call");
+        int static_class = receiver->kind == BAL_N_IDENTIFIER ? find_class_index(receiver->token) : -1;
+        if (static_class >= 0) {
+            size_t argc = 0;
+            for (const BalAstNode *arg = args->child; arg; arg = arg->next) {
+                if (!emit_expression(arg, program, locals, error)) return 0;
+                argc++;
+            }
+            if (argc > 255 || method->token.length >= BAL_BC_MAX_STRING)
+                return compile_error(error, "static method call argument or name limit exceeded");
+            int name_index = bal_bytecode_add_string(program, "");
+            if (name_index < 0 || name_index > 255) return compile_error(error, "static method name constant limit exceeded");
+            memcpy(program->strings[name_index], method->token.start, method->token.length);
+            program->strings[name_index][method->token.length] = '\0';
+            return bal_bytecode_emit(program, BAL_BC_STATIC_METHOD_CALL,
+                (static_class << 16) | (name_index << 8) | (int)argc) ||
+                compile_error(error, "static method call emission failed");
+        }
         int is_super = receiver->kind == BAL_N_IDENTIFIER && receiver->token.length == 5 &&
                        memcmp(receiver->token.start, "super", 5) == 0;
         int found = -1;
@@ -557,6 +575,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         compiled_function_names[compiled_function_count] = name->token;
         compiled_function_arities[compiled_function_count] = arity;
         compiled_function_is_method[compiled_function_count] = 0;
+        compiled_function_is_static[compiled_function_count] = 0;
         compiled_function_owner[compiled_function_count] = (size_t)-1;
         compiled_function_count++;
     }
@@ -597,7 +616,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             const BalAstNode *method_name = method->child;
             const BalAstNode *params = method_name ? method_name->next : NULL;
             const BalAstNode *method_body = params ? params->next : NULL;
-            if (!method_name || !params || params->kind != BAL_N_PARAMETERS || !method_body || method_body->kind != BAL_N_BLOCK || method_body->next || method->is_abstract || method->is_static)
+            if (!method_name || !params || params->kind != BAL_N_PARAMETERS || !method_body || method_body->kind != BAL_N_BLOCK || method_body->next || method->is_abstract)
                 return compile_error(error, "bytecode class methods must be concrete instance methods");
             if (compiled_function_count >= BAL_BC_MAX_FUNCTIONS)
                 return compile_error(error, "bytecode function limit exceeded");
@@ -611,7 +630,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
                     while (ancestor >= 0) { if ((size_t)ancestor == compiled_function_owner[i]) { inherited_override = 1; break; } ancestor = parent_class_index((size_t)ancestor); }
                     if (!inherited_override) return compile_error(error, "duplicate bytecode method name outside an inheritance chain");
                 }
-            size_t arity = 1;
+            size_t arity = method->is_static ? 0 : 1;
             for (const BalAstNode *param = params->child; param; param = param->next) {
                 for (const BalAstNode *prior = params->child; prior != param; prior = prior->next)
                     if (same_name(prior->token, param->token)) return compile_error(error, "duplicate method parameter");
@@ -621,6 +640,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             compiled_function_names[compiled_function_count] = method_name->token;
             compiled_function_arities[compiled_function_count] = arity;
             compiled_function_is_method[compiled_function_count] = 1;
+            compiled_function_is_static[compiled_function_count] = method->is_static;
             compiled_function_owner[compiled_function_count] = c;
             compiled_function_count++;
         }
@@ -674,7 +694,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         const BalAstNode *body = params->next;
         LocalTable function_locals = {0};
         function_locals.base = 0;
-        if (compiled_function_is_method[i]) {
+        if (compiled_function_is_method[i] && !compiled_function_is_static[i]) {
             BalToken this_token = function->token;
             this_token.start = "this"; this_token.length = 4;
             if (add_local(&function_locals, this_token) < 0)
@@ -699,6 +719,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             int name_constant = bal_bytecode_add_string(program, method_name);
             if (name_constant < 0) return compile_error(error, "method name constant limit exceeded");
             program->functions[added_function].is_method = 1;
+            program->functions[added_function].is_static = compiled_function_is_static[i];
             program->functions[added_function].owner_class = (int)compiled_function_owner[i];
             program->functions[added_function].method_name_string = name_constant;
         }
