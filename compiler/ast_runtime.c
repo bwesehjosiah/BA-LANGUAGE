@@ -577,6 +577,18 @@ static AstValue eval_call(BalAstNode *n) {
         runtime_gc_root_pop();
         return result;
     }
+    if (strcmp(name, "type_of") == 0) {
+        AstValue values[1];
+        if (!builtin_collect_args(args, values, 1, name)) return string_value("");
+        AstValue value = values[0];
+        if (value.is_enum) return string_value("enum");
+        if (value.is_string) return string_value("string");
+        if (value.is_array) return string_value("array");
+        if (value.is_map) return string_value("map");
+        if (value.is_object) return string_value("object");
+        if (value.is_remember) return string_value("function");
+        return string_value("number");
+    }
     if (strcmp(name, "is_object") == 0) {
         AstValue values[1];
         if (!builtin_collect_args(args, values, 1, name)) return number_value(0);

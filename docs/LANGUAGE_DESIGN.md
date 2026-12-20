@@ -108,6 +108,7 @@ The current native AST runtime includes:
 - Conditional and while loops; for-in and inclusive ascending/descending numeric ranges.
 - switch/case/default selection for numeric, string and enum values; first-match execution with no fall-through.
 - enum declarations and typed enum members in the bytecode VM; enum values preserve enum/member identity through locals, arrays, function returns, printing, equality, and switch selection.
+- `type_of(value)` reports `number`, `string`, `array`, `map`, `object`, `enum`, or `function`, consistently in the bytecode VM and AST runtime.
 - break and continue, including nested loop handling and switch/loop control contexts.
 - Arrays, indexing, mutation, push, pop and length.
 - String-keyed maps with map, set, get, has_key and keys.

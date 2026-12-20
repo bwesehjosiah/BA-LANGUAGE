@@ -537,6 +537,12 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
                 if (!emit_expression(a, program, locals, error)) return 0;
             return bal_bytecode_emit(program, map_opcode, 0) || compile_error(error, "bytecode instruction limit exceeded");
         }
+        if (callee->token.length == 7 && memcmp(callee->token.start, "type_of", 7) == 0) {
+            const BalAstNode *argument = args->child;
+            if (!argument || argument->next) return compile_error(error, "type_of() requires exactly one argument");
+            if (!emit_expression(argument, program, locals, error)) return 0;
+            return bal_bytecode_emit(program, BAL_BC_TYPE_OF, 0) || compile_error(error, "type_of emission failed");
+        }
         if (callee->token.length == 6 && memcmp(callee->token.start, "length", 6) == 0) {
             const BalAstNode *argument = args->child;
             if (!argument || argument->next)

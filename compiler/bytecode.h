@@ -68,7 +68,8 @@ typedef enum {
     BAL_BC_TRY_BEGIN,
     BAL_BC_TRY_END,
     BAL_BC_PRINT,
-    BAL_BC_ENUM_CONSTANT
+    BAL_BC_ENUM_CONSTANT,
+    BAL_BC_TYPE_OF
 } BalOpcode;
 
 typedef struct {

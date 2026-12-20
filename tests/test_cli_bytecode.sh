@@ -91,6 +91,38 @@ if printf '%s\n' "$out" | grep -qx 'wrong enum switch'; then
     echo 'bytecode enum switch selected an incorrect branch' >&2
     exit 1
 fi
+# type_of() reports stable runtime categories, including enums.
+cat > "$SRC" <<'BAL'
+enum Direction {
+    NORTH
+    SOUTH
+}
+show(type_of(12))
+show(type_of("hello"))
+show(type_of([1, 2]))
+show(type_of(map()))
+show(type_of(object()))
+show(type_of(Direction.NORTH))
+show(type_of(remember count = 0 { count = count + 1 }))
+BAL
+out="$("$TMP" "$SRC")"
+printf '%s\n' "$out" | grep -qx 'number'
+printf '%s\n' "$out" | grep -qx 'string'
+printf '%s\n' "$out" | grep -qx 'array'
+printf '%s\n' "$out" | grep -qx 'map'
+printf '%s\n' "$out" | grep -qx 'object'
+printf '%s\n' "$out" | grep -qx 'enum'
+printf '%s\n' "$out" | grep -qx 'function'
+# Unsupported file I/O forces AST fallback; type_of() must agree there too.
+cat > "$SRC" <<'BAL'
+enum Direction {
+    NORTH
+}
+show(type_of(Direction.NORTH))
+show(file_exists("README.md"))
+BAL
+out="$("$TMP" "$SRC")"
+printf '%s\n' "$out" | grep -qx 'enum'
 # File I/O is outside the VM subset and must continue to work through AST fallback.
 out="$("$TMP" examples/file_handling.bal)"
 printf '%s\n' "$out" | grep -Fq 'File handling completed!'

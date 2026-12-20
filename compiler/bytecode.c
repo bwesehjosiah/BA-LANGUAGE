@@ -88,7 +88,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_ENUM_CONSTANT) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_TYPE_OF) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -153,6 +153,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_TRY_END: return "TRY_END";
         case BAL_BC_PRINT: return "PRINT";
         case BAL_BC_ENUM_CONSTANT: return "ENUM_CONSTANT";
+        case BAL_BC_TYPE_OF: return "TYPE_OF";
         default: return "UNKNOWN";
     }
 }
@@ -178,7 +179,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_ENUM_CONSTANT)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_TYPE_OF)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -218,6 +219,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
                 next -= 3;
                 break;
             case BAL_BC_ARRAY_LENGTH:
+            case BAL_BC_TYPE_OF:
             case BAL_BC_MAP_KEYS:
             case BAL_BC_REPEAT_CHECK:
             case BAL_BC_RANGE_CHECK:
@@ -520,6 +522,17 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 memcpy(stack[stack_count].string, program->strings[in.operand], BAL_BC_MAX_STRING);
                 stack_count++;
                 break;
+            case BAL_BC_TYPE_OF: {
+                if (!stack_count) { snprintf(result->error, sizeof(result->error), "%s", "type_of stack underflow"); goto vm_raise; }
+                BalVmValue *value = &stack[stack_count - 1];
+                const char *type = value->type == BAL_VM_NUMBER ? "number" :
+                    value->type == BAL_VM_STRING ? "string" : value->type == BAL_VM_ENUM ? "enum" :
+                    value->type == BAL_VM_ARRAY ? "array" : value->type == BAL_VM_MAP ? "map" :
+                    value->type == BAL_VM_OBJECT ? "object" : value->type == BAL_VM_CLOSURE ? "function" : "unknown";
+                value->type = BAL_VM_STRING;
+                snprintf(value->string, sizeof(value->string), "%s", type);
+                break;
+            }
             case BAL_BC_ARRAY_NEW: {
                 if (array_count >= BAL_BC_MAX_ARRAYS || in.operand < 0 ||
                     (size_t)in.operand > stack_count || in.operand > BAL_BC_MAX_ARRAY_ITEMS) {
