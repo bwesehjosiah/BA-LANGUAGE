@@ -35,7 +35,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_ARRAY_SET) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_ARRAY_LENGTH) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -74,6 +74,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_ARRAY_NEW: return "ARRAY_NEW";
         case BAL_BC_ARRAY_GET: return "ARRAY_GET";
         case BAL_BC_ARRAY_SET: return "ARRAY_SET";
+        case BAL_BC_ARRAY_LENGTH: return "ARRAY_LENGTH";
         default: return "UNKNOWN";
     }
 }
@@ -99,7 +100,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_ARRAY_SET)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_ARRAY_LENGTH)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -134,6 +135,9 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
             case BAL_BC_ARRAY_SET:
                 if (depth[ip] < 3) return set_error(error, error_size, "operand stack underflow");
                 next -= 3;
+                break;
+            case BAL_BC_ARRAY_LENGTH:
+                if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
                 break;
             case BAL_BC_NEGATE:
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
@@ -302,6 +306,17 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     return 0;
                 }
                 stack[stack_count++] = arrays[array_value.array_id].items[(size_t)index.number];
+                break;
+            }
+            case BAL_BC_ARRAY_LENGTH: {
+                BalVmValue array_value = stack[stack_count - 1];
+                if (array_value.type != BAL_VM_ARRAY || array_value.array_id < 0 ||
+                    (size_t)array_value.array_id >= array_count) {
+                    snprintf(result->error, sizeof(result->error), "%s", "length() requires a valid array");
+                    return 0;
+                }
+                stack[stack_count - 1].type = BAL_VM_NUMBER;
+                stack[stack_count - 1].number = (double)arrays[array_value.array_id].count;
                 break;
             }
             case BAL_BC_ARRAY_SET: {

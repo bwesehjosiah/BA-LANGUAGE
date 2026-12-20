@@ -157,6 +157,10 @@ int main(void) {
     if (!run_program("let values = [1, 2]\nvalues[0] = 9\nshow(values[0])\n", 9.0)) return 1;
     if (!run_program("let values = [[3, 4], [5, 6]]\nshow(values[1][0])\n", 5.0)) return 1;
     if (!run_program("function first(items) { return items[0] }\nshow(first([42, 7]))\n", 42.0)) return 1;
+    if (!run_program("let values = [10, 20, 30, 40]\nshow(length(values))\n", 4.0)) return 1;
+    if (!run_program("let values = [[1, 2], [3, 4, 5]]\nshow(length(values[1]))\n", 3.0)) return 1;
+    if (!run_program("let values = []\nshow(length(values))\n", 0.0)) return 1;
+    if (!rejects_string_arithmetic("show(length(\"not an array\"))\n", "length() requires a valid array")) return 1;
     puts("BAL AST-to-bytecode compiler and local variable tests passed.");
     return 0;
 }

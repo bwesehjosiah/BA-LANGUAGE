@@ -36,7 +36,8 @@ typedef enum {
     BAL_BC_RETURN,
     BAL_BC_ARRAY_NEW,
     BAL_BC_ARRAY_GET,
-    BAL_BC_ARRAY_SET
+    BAL_BC_ARRAY_SET,
+    BAL_BC_ARRAY_LENGTH
 } BalOpcode;
 
 typedef struct {

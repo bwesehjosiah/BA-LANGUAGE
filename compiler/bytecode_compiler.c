@@ -125,6 +125,14 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         if (!callee || callee->kind != BAL_N_IDENTIFIER || !args ||
             args->kind != BAL_N_ARGUMENTS || args->next)
             return compile_error(error, "unsupported or malformed function call");
+        if (callee->token.length == 6 && memcmp(callee->token.start, "length", 6) == 0) {
+            const BalAstNode *argument = args->child;
+            if (!argument || argument->next)
+                return compile_error(error, "length() requires exactly one array argument");
+            if (!emit_expression(argument, program, locals, error)) return 0;
+            return bal_bytecode_emit(program, BAL_BC_ARRAY_LENGTH, 0) ||
+                   compile_error(error, "bytecode instruction limit exceeded");
+        }
         size_t function_index = compiled_function_count;
         for (size_t i = 0; i < compiled_function_count; ++i)
             if (same_name(compiled_function_names[i], callee->token)) {
