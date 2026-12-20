@@ -39,7 +39,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_REPEAT_CHECK) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_ARRAY_REMOVE) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -95,6 +95,8 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_STATIC_METHOD_CALL: return "STATIC_METHOD_CALL";
         case BAL_BC_CLASS_STATIC_OBJECT: return "CLASS_STATIC_OBJECT";
         case BAL_BC_REPEAT_CHECK: return "REPEAT_CHECK";
+        case BAL_BC_ARRAY_APPEND: return "ARRAY_APPEND";
+        case BAL_BC_ARRAY_REMOVE: return "ARRAY_REMOVE";
         default: return "UNKNOWN";
     }
 }
@@ -120,7 +122,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_REPEAT_CHECK)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_ARRAY_REMOVE)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -149,6 +151,8 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
                 next = depth[ip] - in.operand + 1;
                 break;
             case BAL_BC_ARRAY_GET:
+            case BAL_BC_ARRAY_APPEND:
+            case BAL_BC_ARRAY_REMOVE:
                 if (depth[ip] < 2) return set_error(error, error_size, "operand stack underflow");
                 next--;
                 break;
@@ -604,6 +608,46 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 BalVmArray *array = &arrays[array_count]; array->count = maps[map_value.map_id].count;
                 for (size_t i = 0; i < array->count; ++i) { array->items[i].type = BAL_VM_STRING; snprintf(array->items[i].string, sizeof(array->items[i].string), "%s", maps[map_value.map_id].items[i].key); }
                 stack[stack_count - 1].type = BAL_VM_ARRAY; stack[stack_count - 1].array_id = (int)array_count++;
+                break;
+            }
+            case BAL_BC_ARRAY_APPEND:
+            case BAL_BC_ARRAY_REMOVE: {
+                BalVmValue value = stack[--stack_count];
+                BalVmValue array_value = stack[--stack_count];
+                if (array_value.type != BAL_VM_ARRAY || array_value.array_id < 0 ||
+                    (size_t)array_value.array_id >= array_count) {
+                    snprintf(result->error, sizeof(result->error), "%s", "array method requires a valid array");
+                    return 0;
+                }
+                BalVmArray *array = &arrays[array_value.array_id];
+                double answer = 0;
+                if (in.opcode == BAL_BC_ARRAY_APPEND) {
+                    if (array->count >= BAL_BC_MAX_ARRAY_ITEMS) {
+                        snprintf(result->error, sizeof(result->error), "%s", "array item limit exceeded");
+                        return 0;
+                    }
+                    array->items[array->count++] = value;
+                    answer = (double)array->count;
+                } else {
+                    for (size_t i = 0; i < array->count; ++i) {
+                        BalVmValue item = array->items[i];
+                        int equal = item.type == value.type &&
+                            (item.type == BAL_VM_NUMBER ? item.number == value.number :
+                             item.type == BAL_VM_STRING ? strcmp(item.string, value.string) == 0 :
+                             item.type == BAL_VM_ARRAY ? item.array_id == value.array_id :
+                             item.type == BAL_VM_MAP ? item.map_id == value.map_id :
+                             item.object_id == value.object_id);
+                        if (equal) {
+                            for (size_t j = i + 1; j < array->count; ++j) array->items[j - 1] = array->items[j];
+                            array->count--;
+                            answer = 1;
+                            break;
+                        }
+                    }
+                }
+                stack[stack_count].type = BAL_VM_NUMBER;
+                stack[stack_count].number = answer;
+                stack_count++;
                 break;
             }
             case BAL_BC_ARRAY_GET: {

@@ -208,6 +208,25 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
             args->kind != BAL_N_ARGUMENTS || args->next)
             return compile_error(error, "malformed instance method call");
         int static_class = receiver->kind == BAL_N_IDENTIFIER ? find_class_index(receiver->token) : -1;
+        const BalAstNode *array_arg = args->child;
+        int is_add = same_name(method->token, (BalToken){.start="add", .length=3}) ||
+                     same_name(method->token, (BalToken){.start="append", .length=6});
+        int is_remove = same_name(method->token, (BalToken){.start="remove", .length=6});
+        int declared_method = 0;
+        for (size_t fi = 0; fi < compiled_function_count; ++fi)
+            if (compiled_function_is_method[fi] && same_name(compiled_function_names[fi], method->token)) {
+                declared_method = 1;
+                break;
+            }
+        if (static_class < 0 && !declared_method && (is_add || is_remove)) {
+            if (!array_arg || array_arg->next)
+                return compile_error(error, "array mutation methods expect exactly one value");
+            if (!emit_expression(receiver, program, locals, error) ||
+                !emit_expression(array_arg, program, locals, error) ||
+                !bal_bytecode_emit(program, is_add ? BAL_BC_ARRAY_APPEND : BAL_BC_ARRAY_REMOVE, 0))
+                return error && error->message[0] ? 0 : compile_error(error, "array method emission failed");
+            return 1;
+        }
         if (static_class >= 0) {
             size_t argc = 0;
             for (const BalAstNode *arg = args->child; arg; arg = arg->next) {

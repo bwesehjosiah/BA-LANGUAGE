@@ -83,8 +83,8 @@ static int run_program(const char *source, double expected) {
     }
     int compiled = bal_bytecode_compile_program(root, &program, &compile_error);
     if (!compiled) fprintf(stderr, "program compile failed: %s\n", compile_error.message);
-    int ok = compiled && bal_vm_execute(&program, &result) &&
-             fabs(result.value - expected) < 1e-10;
+    int executed = compiled && bal_vm_execute(&program, &result);
+    int ok = executed && fabs(result.value - expected) < 1e-10;
     if (!ok) fprintf(stderr, "program VM mismatch (got %.12g)\n", result.value);
     bal_ast_free(root);
     bal_tokens_free(&tokens);
@@ -175,6 +175,11 @@ int main(void) {
     if (!run_program("let values = [10, 20, 30, 40]\nshow(length(values))\n", 4.0)) return 1;
     if (!run_program("let values = [[1, 2], [3, 4, 5]]\nshow(length(values[1]))\n", 3.0)) return 1;
     if (!run_program("let values = []\nshow(length(values))\n", 0.0)) return 1;
+    if (!run_program("values = [10, 20]\nvalues.add(30)\nshow(values[2])\n", 30.0)) { puts("array.add() bytecode support failed"); return 1; }
+    if (!run_program("values = [10]\nshow(values.add(20))\n", 2.0)) { puts("array.add() return value failed"); return 1; }
+    if (!run_program("values = [1, 2]\nvalues.remove(1)\nshow(values[0])\n", 2.0)) { puts("array.remove() mutation failed"); return 1; }
+    if (!run_program("values = [10, 20, 30]\nvalues.append(40)\nvalues.remove(20)\nshow(length(values) + values[1])\n", 33.0)) { puts("array append/remove bytecode support failed"); return 1; }
+    if (!run_program("values = [1, 2]\nshow(values.remove(9))\n", 0.0)) { puts("array.remove() missing-value result failed"); return 1; }
     if (!rejects_string_arithmetic("show(length(\"not an array\"))\n", "length() requires a valid array")) return 1;
     if (!run_program("let user = map()\nset(user, \"age\", 21)\nshow(get(user, \"age\"))\n", 21.0)) return 1;
     if (!run_program("let user = map()\nset(user, \"age\", 20)\nset(user, \"age\", 21)\nshow(get(user, \"age\"))\n", 21.0)) return 1;
