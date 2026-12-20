@@ -64,6 +64,29 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
                            const LocalTable *locals, BalBytecodeCompileError *error) {
     if (!node) return compile_error(error, "missing expression node");
 
+    if (node->kind == BAL_N_ARRAY) {
+        size_t count = 0;
+        for (const BalAstNode *item = node->child; item; item = item->next) {
+            if (count >= BAL_BC_MAX_ARRAY_ITEMS)
+                return compile_error(error, "bytecode array item limit exceeded");
+            if (!emit_expression(item, program, locals, error)) return 0;
+            count++;
+        }
+        return bal_bytecode_emit(program, BAL_BC_ARRAY_NEW, (int)count) ||
+               compile_error(error, "bytecode instruction limit exceeded");
+    }
+
+    if (node->kind == BAL_N_INDEX) {
+        const BalAstNode *array = node->child;
+        const BalAstNode *index = array ? array->next : NULL;
+        if (!array || !index || index->next)
+            return compile_error(error, "malformed array index");
+        if (!emit_expression(array, program, locals, error) ||
+            !emit_expression(index, program, locals, error)) return 0;
+        return bal_bytecode_emit(program, BAL_BC_ARRAY_GET, 0) ||
+               compile_error(error, "bytecode instruction limit exceeded");
+    }
+
     if (node->kind == BAL_N_STRING) {
         char decoded[BAL_BC_MAX_STRING];
         if (!decode_string_token(node->token, decoded)) return compile_error(error, "invalid or oversized string literal");
@@ -188,6 +211,20 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if(slot<0) return compile_error(error,"duplicate variable or local limit exceeded");
             if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
                 return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
+        } else if (statement->kind == BAL_N_INDEX_ASSIGN) {
+            const BalAstNode *target = statement->child;
+            const BalAstNode *value = target ? target->next : NULL;
+            const BalAstNode *array = target && target->kind == BAL_N_INDEX ? target->child : NULL;
+            const BalAstNode *index = array ? array->next : NULL;
+            if (!target || target->kind != BAL_N_INDEX || !array || !index ||
+                index->next || !value || value->next)
+                return compile_error(error, "malformed array assignment");
+            if (!emit_expression(array, program, locals, error) ||
+                !emit_expression(index, program, locals, error) ||
+                !emit_expression(value, program, locals, error) ||
+                !bal_bytecode_emit(program, BAL_BC_ARRAY_SET, 0))
+                return error && error->message[0] ? 0 :
+                    compile_error(error, "bytecode instruction limit exceeded");
         } else if(statement->kind==BAL_N_ASSIGN) {
             const BalAstNode *value=statement->child; int slot=find_local(locals,statement->token);
             if(slot<0) return compile_error(error,"assignment to unknown local variable");

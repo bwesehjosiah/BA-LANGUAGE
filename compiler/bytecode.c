@@ -1,7 +1,13 @@
 #include "bytecode.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+typedef struct {
+    BalVmValue items[BAL_BC_MAX_ARRAY_ITEMS];
+    size_t count;
+} BalVmArray;
 
 typedef struct {
     size_t return_ip;
@@ -29,7 +35,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_RETURN) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_ARRAY_SET) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -65,6 +71,9 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_JUMP_IF_FALSE: return "JUMP_IF_FALSE";
         case BAL_BC_CALL: return "CALL";
         case BAL_BC_RETURN: return "RETURN";
+        case BAL_BC_ARRAY_NEW: return "ARRAY_NEW";
+        case BAL_BC_ARRAY_GET: return "ARRAY_GET";
+        case BAL_BC_ARRAY_SET: return "ARRAY_SET";
         default: return "UNKNOWN";
     }
 }
@@ -90,7 +99,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_RETURN)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_ARRAY_SET)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -112,6 +121,19 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
                     return set_error(error, error_size, "local index out of range");
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
                 next--;
+                break;
+            case BAL_BC_ARRAY_NEW:
+                if (in.operand < 0 || in.operand > BAL_BC_MAX_ARRAY_ITEMS || depth[ip] < in.operand)
+                    return set_error(error, error_size, "invalid array literal size or stack underflow");
+                next = depth[ip] - in.operand + 1;
+                break;
+            case BAL_BC_ARRAY_GET:
+                if (depth[ip] < 2) return set_error(error, error_size, "operand stack underflow");
+                next--;
+                break;
+            case BAL_BC_ARRAY_SET:
+                if (depth[ip] < 3) return set_error(error, error_size, "operand stack underflow");
+                next -= 3;
                 break;
             case BAL_BC_NEGATE:
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
@@ -212,6 +234,8 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
 int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     BalVmValue stack[BAL_BC_MAX_STACK];
     BalVmFrame frames[BAL_BC_MAX_FRAMES];
+    BalVmArray arrays[BAL_BC_MAX_ARRAYS];
+    size_t array_count = 0;
     size_t stack_count = 0, steps = 0, ip = 0, frame_count = 0;
     size_t main_locals = program ? program->local_count : 0;
 
@@ -224,6 +248,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     if (!program || !result) return 0;
     if (!bal_bytecode_verify(program, result->error, sizeof(result->error))) return 0;
     memset(frames, 0, sizeof(frames));
+    memset(arrays, 0, sizeof(arrays));
     frames[0].function_index = (size_t)-1;
 
     for (;;) {
@@ -250,6 +275,49 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 memcpy(stack[stack_count].string, program->strings[in.operand], BAL_BC_MAX_STRING);
                 stack_count++;
                 break;
+            case BAL_BC_ARRAY_NEW: {
+                if (array_count >= BAL_BC_MAX_ARRAYS || in.operand < 0 ||
+                    (size_t)in.operand > stack_count || in.operand > BAL_BC_MAX_ARRAY_ITEMS) {
+                    snprintf(result->error, sizeof(result->error), "%s", "array storage limit exceeded");
+                    return 0;
+                }
+                BalVmArray *array = &arrays[array_count];
+                array->count = (size_t)in.operand;
+                size_t base = stack_count - array->count;
+                for (size_t i = 0; i < array->count; ++i) array->items[i] = stack[base + i];
+                stack_count = base;
+                stack[stack_count].type = BAL_VM_ARRAY;
+                stack[stack_count].array_id = (int)array_count++;
+                stack_count++;
+                break;
+            }
+            case BAL_BC_ARRAY_GET: {
+                BalVmValue index = stack[--stack_count];
+                BalVmValue array_value = stack[--stack_count];
+                if (array_value.type != BAL_VM_ARRAY || array_value.array_id < 0 ||
+                    (size_t)array_value.array_id >= array_count || index.type != BAL_VM_NUMBER || !isfinite(index.number) ||
+                    index.number < 0 || index.number >= (double)arrays[array_value.array_id].count ||
+                    index.number != (double)(size_t)index.number) {
+                    snprintf(result->error, sizeof(result->error), "%s", "array index is out of range or invalid");
+                    return 0;
+                }
+                stack[stack_count++] = arrays[array_value.array_id].items[(size_t)index.number];
+                break;
+            }
+            case BAL_BC_ARRAY_SET: {
+                BalVmValue value = stack[--stack_count];
+                BalVmValue index = stack[--stack_count];
+                BalVmValue array_value = stack[--stack_count];
+                if (array_value.type != BAL_VM_ARRAY || array_value.array_id < 0 ||
+                    (size_t)array_value.array_id >= array_count || index.type != BAL_VM_NUMBER || !isfinite(index.number) ||
+                    index.number < 0 || index.number >= (double)arrays[array_value.array_id].count ||
+                    index.number != (double)(size_t)index.number) {
+                    snprintf(result->error, sizeof(result->error), "%s", "array assignment index is out of range or invalid");
+                    return 0;
+                }
+                arrays[array_value.array_id].items[(size_t)index.number] = value;
+                break;
+            }
             case BAL_BC_NEGATE:
                 if (stack[stack_count - 1].type != BAL_VM_NUMBER) { snprintf(result->error, sizeof(result->error), "%s", "unary minus requires a number"); return 0; }
                 stack[stack_count - 1].number = -stack[stack_count - 1].number;
@@ -291,6 +359,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 { BalVmValue rhs = stack[--stack_count]; BalVmValue *lhs = &stack[stack_count - 1]; int cmp;
                 if (lhs->type != rhs.type) { if (in.opcode != BAL_BC_EQUAL && in.opcode != BAL_BC_NOT_EQUAL) { snprintf(result->error, sizeof(result->error), "%s", "ordering comparison requires numbers"); return 0; } cmp = 1; }
                 else if (lhs->type == BAL_VM_STRING) cmp = strcmp(lhs->string, rhs.string);
+                else if (lhs->type == BAL_VM_ARRAY) cmp = (lhs->array_id > rhs.array_id) - (lhs->array_id < rhs.array_id);
                 else cmp = (lhs->number > rhs.number) - (lhs->number < rhs.number);
                 int answer = in.opcode == BAL_BC_EQUAL ? cmp == 0 : in.opcode == BAL_BC_NOT_EQUAL ? cmp != 0 : in.opcode == BAL_BC_LESS ? cmp < 0 : in.opcode == BAL_BC_LESS_EQUAL ? cmp <= 0 : in.opcode == BAL_BC_GREATER ? cmp > 0 : cmp >= 0;
                 lhs->type = BAL_VM_NUMBER; lhs->number = (double)answer; }
@@ -299,7 +368,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 ip = (size_t)in.operand;
                 continue;
             case BAL_BC_JUMP_IF_FALSE:
-                { BalVmValue cond = stack[--stack_count]; int false_value = cond.type == BAL_VM_NUMBER ? cond.number == 0.0 : cond.string[0] == '\0';
+                { BalVmValue cond = stack[--stack_count]; int false_value = cond.type == BAL_VM_NUMBER ? cond.number == 0.0 : cond.type == BAL_VM_STRING ? cond.string[0] == '\0' : 0;
                 if (false_value) {
                     ip = (size_t)in.operand;
                     continue;
@@ -333,7 +402,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 if (frame_count == 0) {
                     result->type = returned.type;
                     if (returned.type == BAL_VM_NUMBER) result->value = returned.number;
-                    else memcpy(result->string, returned.string, BAL_BC_MAX_STRING);
+                    else if (returned.type == BAL_VM_STRING) memcpy(result->string, returned.string, BAL_BC_MAX_STRING);
                     return 1;
                 }
                 size_t return_ip = frames[frame_count].return_ip;

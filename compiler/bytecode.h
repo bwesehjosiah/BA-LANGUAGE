@@ -11,6 +11,8 @@
 #define BAL_BC_MAX_FRAMES 64
 #define BAL_BC_MAX_STEPS 1000000
 #define BAL_BC_MAX_STRING 256
+#define BAL_BC_MAX_ARRAYS 64
+#define BAL_BC_MAX_ARRAY_ITEMS 64
 
 typedef enum {
     BAL_BC_CONSTANT = 0,
@@ -31,7 +33,10 @@ typedef enum {
     BAL_BC_JUMP,
     BAL_BC_JUMP_IF_FALSE,
     BAL_BC_CALL,
-    BAL_BC_RETURN
+    BAL_BC_RETURN,
+    BAL_BC_ARRAY_NEW,
+    BAL_BC_ARRAY_GET,
+    BAL_BC_ARRAY_SET
 } BalOpcode;
 
 typedef struct {
@@ -59,8 +64,8 @@ typedef struct {
     size_t function_count;
 } BalBytecode;
 
-typedef enum { BAL_VM_NUMBER, BAL_VM_STRING } BalVmValueType;
-typedef struct { BalVmValueType type; double number; char string[BAL_BC_MAX_STRING]; } BalVmValue;
+typedef enum { BAL_VM_NUMBER, BAL_VM_STRING, BAL_VM_ARRAY } BalVmValueType;
+typedef struct { BalVmValueType type; double number; int array_id; char string[BAL_BC_MAX_STRING]; } BalVmValue;
 typedef struct { double value; BalVmValueType type; char string[BAL_BC_MAX_STRING]; char error[128]; } BalVmResult;
 
 void bal_bytecode_init(BalBytecode *program);

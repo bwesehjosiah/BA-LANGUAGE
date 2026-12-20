@@ -1,6 +1,6 @@
 # BAL Bytecode Virtual Machine — Design Draft
 
-**Status:** restricted numeric-and-string prototype with verified function calls; not yet the default execution engine.
+**Status:** restricted numeric, bounded-string and bounded-array prototype with verified function calls; not yet the default execution engine.
 
 ## Goals
 
@@ -12,21 +12,21 @@
 
 ## Implemented numeric VM
 
-`compiler/bytecode.h` and `compiler/bytecode.c` provide numeric and bounded string constants, tagged number/string locals, local loads/stores, numeric arithmetic, string concatenation, equality and ordering comparisons, conditional/unconditional jumps, calls and returns. The verifier checks instruction/constant/local bounds, function metadata, non-overlapping contiguous code regions, jump targets constrained to their owning region, stack effects, call arity metadata and reachable returns.
+`compiler/bytecode.h` and `compiler/bytecode.c` provide numeric and bounded string constants, tagged number/string/array locals, local loads/stores, numeric arithmetic, string concatenation, equality and ordering comparisons, conditional/unconditional jumps, calls and returns. The verifier checks instruction/constant/local bounds, function metadata, non-overlapping contiguous code regions, jump targets constrained to their owning region, stack effects, call arity metadata and reachable returns.
 
-The VM uses bounded operand-stack storage, bounded call frames, bounded locals and a hard instruction-step budget. Each function invocation receives an isolated local frame. Arguments are copied into parameter slots in source order; a return restores the caller's stack and pushes the returned numeric value. Recursion is supported within the frame and instruction limits.
+The VM uses bounded operand-stack storage, bounded call frames, bounded locals and a hard instruction-step budget. Each function invocation receives an isolated local frame. Arguments are copied into parameter slots in source order; a return restores the caller's stack and pushes the returned tagged value. Recursion is supported within the frame and instruction limits.
 
 ## AST-to-bytecode compiler
 
-The restricted compiler supports numeric and string literals, local variables, assignments, `show`, numeric expressions, string concatenation, comparisons, `if`/`else`, `while`, positional functions, nested calls, recursion and `return`. Function declarations are collected before code generation, allowing forward calls and recursion. Each function has independent metadata for its code range, arity and local count.
+The restricted compiler supports numeric, string and array literals, array indexing and indexed assignment, local variables, assignments, `show`, numeric expressions, string concatenation, comparisons, `if`/`else`, `while`, positional functions, nested calls, recursion and `return`. Function declarations are collected before code generation, allowing forward calls and recursion. Each function has independent metadata for its code range, arity and local count.
 
 Examples covered by tests include a square function, a two-argument function and recursive factorial. Unknown functions and wrong argument counts are rejected at compile time. Functions that fall through return numeric zero. `show` inside a bytecode function is not supported yet. The VM returns the last main-program `show` result; it does not reproduce BAL console output or formatting.
 
-Locals are assigned bounded slots. The compiler currently uses a flat local table: lexical shadowing and block-local lifetime are not implemented. Unsupported AST nodes and unsupported value operations are rejected. String literals are decoded into VM-owned fixed-capacity storage (255 payload bytes per string); concatenation is bounded and does not allocate heap memory. Function parameters, locals and return values preserve their value type. This is not a complete BAL runtime.
+Locals are assigned bounded slots. The compiler currently uses a flat local table: lexical shadowing and block-local lifetime are not implemented. Unsupported AST nodes and unsupported value operations are rejected. String literals are decoded into VM-owned fixed-capacity storage (255 payload bytes per string); concatenation is bounded and does not allocate heap memory. Arrays use VM-owned fixed-capacity pools (64 arrays, 64 elements per array), with handles stored in values; nested arrays and indexed mutation are supported. Array indices must be non-negative integral numbers within bounds. Function parameters, locals and return values preserve their value type. This is not a complete BAL runtime.
 
 ## Not implemented
 
-Arrays, maps, objects, classes, modules, exceptions, closures, upvalues, garbage-collected values, built-ins and full standard-library integration are not supported. The bytecode VM is not connected to the normal CLI execution path.
+Maps, objects, classes, modules, exceptions, closures, upvalues, garbage-collected values, built-ins and full standard-library integration are not supported. The bytecode VM is not connected to the normal CLI execution path.
 
 ## Safety requirements
 
@@ -44,7 +44,7 @@ Arrays, maps, objects, classes, modules, exceptions, closures, upvalues, garbage
 3. **AST compiler:** numeric expressions, locals, assignments and `show`. (Restricted subset implemented.)
 4. **Control flow:** numeric comparisons, `if`/`else`, and `while`. (Restricted subset implemented.)
 5. **Functions:** calls, frames, returns and recursion. (Bounded positional functions implemented.)
-6. **Value model:** numbers and bounded strings implemented; arrays, maps and object references remain outstanding.
+6. **Value model:** numbers, bounded strings and bounded arrays implemented; maps and object references remain outstanding.
 7. **Parity gate:** run conformance tests against both engines for the supported subset. (Not started.)
 8. **Opt-in VM:** add an explicit CLI switch; keep AST execution as default. (Not started.)
 9. **Default decision:** only after correctness, sanitizer and benchmark evidence. (Not started.)
