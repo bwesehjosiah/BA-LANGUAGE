@@ -53,10 +53,10 @@ jobs:
             printf 'SHA256: %s\n\n' "$(sha256sum "$DEB" | cut -d' ' -f1)"
           } > "$INDEX/Packages"
           gzip -9 -c "$INDEX/Packages" > "$INDEX/Packages.gz"
-          cd repo
+          cd repo/dists/stable
           {
             printf 'Origin: BA-LANGUAGE\nLabel: BA LANGUAGE\nSuite: stable\nCodename: stable\nDate: %s\nArchitectures: aarch64\nComponents: main\nDescription: BA LANGUAGE Termux packages\nSHA256:\n' "$(date -Ru)"
-            for F in dists/stable/main/binary-aarch64/Packages dists/stable/main/binary-aarch64/Packages.gz; do
+            for F in main/binary-aarch64/Packages main/binary-aarch64/Packages.gz; do
               printf ' %s %s %s\n' "$(sha256sum "$F" | cut -d' ' -f1)" "$(wc -c < "$F" | tr -d ' ')" "$F"
             done
           } > dists/stable/Release

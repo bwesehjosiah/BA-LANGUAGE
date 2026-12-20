@@ -32,8 +32,8 @@ FILE="pool/main/b/bal/$(basename "$PACKAGE")"
   printf '\n'
 } > "$INDEX/Packages"
 gzip -9 -c "$INDEX/Packages" > "$INDEX/Packages.gz"
-cd "$REPO_DIR"
-PACKAGES_PATH="dists/stable/main/binary-aarch64/Packages"
+cd "$REPO_DIR/dists/stable"
+PACKAGES_PATH="main/binary-aarch64/Packages"
 GZ_PATH="$PACKAGES_PATH.gz"
 {
   printf 'Origin: BA-LANGUAGE\nLabel: BA LANGUAGE\nSuite: stable\nCodename: stable\nDate: %s\nArchitectures: aarch64\nComponents: main\nDescription: BA LANGUAGE Termux packages\n' "$(date -Ru)"
