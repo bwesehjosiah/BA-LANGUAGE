@@ -106,6 +106,28 @@ static int rejects_program(const char *source) {
     return rejected;
 }
 
+static int run_string_program(const char *source, const char *expected) {
+    BalTokenList tokens = {0}; BalAstNode *root = NULL; BalParseError parse_error;
+    BalBytecodeCompileError compile_error; BalBytecode program; BalVmResult result; BalLexError lex_error;
+    if (!bal_lex(source, &tokens, &lex_error)) return 0;
+    if (!bal_parse(&tokens, &root, &parse_error)) { bal_tokens_free(&tokens); return 0; }
+    int compiled = bal_bytecode_compile_program(root, &program, &compile_error);
+    if (!compiled) fprintf(stderr, "string program compile failed: %s\n", compile_error.message);
+    int ok = compiled && bal_vm_execute(&program, &result) && result.type == BAL_VM_STRING &&
+             strcmp(result.string, expected) == 0;
+    if (!ok) fprintf(stderr, "string program result mismatch (got '%s', type %d)\n", result.string, (int)result.type);
+    bal_ast_free(root); bal_tokens_free(&tokens); return ok;
+}
+
+static int rejects_string_arithmetic(const char *source, const char *expected_error) {
+    BalTokenList tokens = {0}; BalAstNode *root = NULL; BalParseError parse_error;
+    BalBytecodeCompileError compile_error; BalBytecode program; BalVmResult result; BalLexError lex_error;
+    if (!bal_lex(source, &tokens, &lex_error) || !bal_parse(&tokens, &root, &parse_error)) { bal_tokens_free(&tokens); return 0; }
+    int ok = bal_bytecode_compile_program(root, &program, &compile_error) &&
+             !bal_vm_execute(&program, &result) && strcmp(result.error, expected_error) == 0;
+    bal_ast_free(root); bal_tokens_free(&tokens); return ok;
+}
+
 int main(void) {
     if (!run_expression("show(1 + 2 * 3)\n", 7.0)) return 1;
     if (!run_expression("show((8 - 3) * 2)\n", 10.0)) return 1;
@@ -125,6 +147,12 @@ int main(void) {
     if (!run_program("function fact(n) {\n if n <= 1 {\n  return 1\n }\n return n * fact(n - 1)\n}\nshow(fact(5))\n", 120.0)) return 1;
     if (!rejects_program("function one(x) { return x }\nshow(one())\n")) { puts("reject wrong function arity failed"); return 1; }
     if (!rejects_program("show(missing(2))\n")) { puts("reject unknown function failed"); return 1; }
+    if (!run_string_program("show(\"BA\" + \" LANGUAGE\")\n", "BA LANGUAGE")) return 1;
+    if (!run_string_program("let greeting = \"hello\"\nshow(greeting + \" world\")\n", "hello world")) return 1;
+    if (!run_string_program("function echo(value) { return value }\nshow(echo(\"BAL\"))\n", "BAL")) return 1;
+    if (!run_string_program("show(\"line\\nnext\")\n", "line\nnext")) return 1;
+    if (!rejects_string_arithmetic("show(\"x\" - \"y\")\n", "arithmetic requires numbers (or two strings with +)")) return 1;
+    if (!run_program("show(\"same\" == \"same\")\n", 1.0)) return 1;
     puts("BAL AST-to-bytecode compiler and local variable tests passed.");
     return 0;
 }

@@ -38,9 +38,40 @@ static int add_local(LocalTable *locals, BalToken name) {
     return (int)(++locals->count + locals->base - 1);
 }
 
+static int decode_string_token(BalToken token, char output[BAL_BC_MAX_STRING]) {
+    if (!token.start || token.length < 2 || token.length - 2 >= BAL_BC_MAX_STRING) return 0;
+    char quote = token.start[0];
+    if (token.start[token.length - 1] != quote) return 0;
+    size_t out = 0;
+    for (size_t i = 1; i + 1 < token.length; ++i) {
+        char ch = token.start[i];
+        if (ch == '\\') {
+            if (++i + 1 >= token.length) return 0;
+            ch = token.start[i];
+            if (ch == 'n') ch = '\n';
+            else if (ch == 'r') ch = '\r';
+            else if (ch == 't') ch = '\t';
+            else if (ch != '\\' && ch != quote && ch != '"' && ch != '\'') return 0;
+        }
+        if (out + 1 >= BAL_BC_MAX_STRING) return 0;
+        output[out++] = ch;
+    }
+    output[out] = '\0';
+    return 1;
+}
+
 static int emit_expression(const BalAstNode *node, BalBytecode *program,
                            const LocalTable *locals, BalBytecodeCompileError *error) {
     if (!node) return compile_error(error, "missing expression node");
+
+    if (node->kind == BAL_N_STRING) {
+        char decoded[BAL_BC_MAX_STRING];
+        if (!decode_string_token(node->token, decoded)) return compile_error(error, "invalid or oversized string literal");
+        int constant = bal_bytecode_add_string(program, decoded);
+        if (constant < 0) return compile_error(error, "bytecode string constant limit exceeded");
+        return bal_bytecode_emit(program, BAL_BC_STRING_CONSTANT, constant) ||
+               compile_error(error, "bytecode instruction limit exceeded");
+    }
 
     if (node->kind == BAL_N_NUMBER) {
         char text[128], *end = NULL;

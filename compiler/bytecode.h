@@ -10,9 +10,11 @@
 #define BAL_BC_MAX_FUNCTIONS 64
 #define BAL_BC_MAX_FRAMES 64
 #define BAL_BC_MAX_STEPS 1000000
+#define BAL_BC_MAX_STRING 256
 
 typedef enum {
     BAL_BC_CONSTANT = 0,
+    BAL_BC_STRING_CONSTANT,
     BAL_BC_ADD,
     BAL_BC_SUBTRACT,
     BAL_BC_MULTIPLY,
@@ -48,6 +50,8 @@ typedef struct {
     BalInstruction instructions[BAL_BC_MAX_INSTRUCTIONS];
     size_t instruction_count;
     double constants[BAL_BC_MAX_CONSTANTS];
+    char strings[BAL_BC_MAX_CONSTANTS][BAL_BC_MAX_STRING];
+    size_t string_count;
     size_t constant_count;
     size_t local_count;
     size_t main_end;
@@ -55,13 +59,13 @@ typedef struct {
     size_t function_count;
 } BalBytecode;
 
-typedef struct {
-    double value;
-    char error[128];
-} BalVmResult;
+typedef enum { BAL_VM_NUMBER, BAL_VM_STRING } BalVmValueType;
+typedef struct { BalVmValueType type; double number; char string[BAL_BC_MAX_STRING]; } BalVmValue;
+typedef struct { double value; BalVmValueType type; char string[BAL_BC_MAX_STRING]; char error[128]; } BalVmResult;
 
 void bal_bytecode_init(BalBytecode *program);
 int bal_bytecode_add_constant(BalBytecode *program, double value);
+int bal_bytecode_add_string(BalBytecode *program, const char *value);
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand);
 int bal_bytecode_add_function(BalBytecode *program, size_t entry, size_t end,
                               size_t arity, size_t local_count);

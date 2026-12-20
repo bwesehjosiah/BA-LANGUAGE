@@ -7,7 +7,7 @@ typedef struct {
     size_t return_ip;
     size_t stack_base;
     size_t function_index;
-    double locals[BAL_BC_MAX_LOCALS];
+    BalVmValue locals[BAL_BC_MAX_LOCALS];
 } BalVmFrame;
 
 void bal_bytecode_init(BalBytecode *program) {
@@ -18,6 +18,13 @@ int bal_bytecode_add_constant(BalBytecode *program, double value) {
     if (!program || program->constant_count >= BAL_BC_MAX_CONSTANTS) return -1;
     program->constants[program->constant_count] = value;
     return (int)program->constant_count++;
+}
+
+int bal_bytecode_add_string(BalBytecode *program, const char *value) {
+    if (!program || !value || program->string_count >= BAL_BC_MAX_CONSTANTS || strlen(value) >= BAL_BC_MAX_STRING) return -1;
+    size_t index = program->string_count++;
+    memcpy(program->strings[index], value, strlen(value) + 1);
+    return (int)index;
 }
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
@@ -40,6 +47,7 @@ int bal_bytecode_add_function(BalBytecode *program, size_t entry, size_t end,
 const char *bal_opcode_name(BalOpcode opcode) {
     switch (opcode) {
         case BAL_BC_CONSTANT: return "CONSTANT";
+        case BAL_BC_STRING_CONSTANT: return "STRING_CONSTANT";
         case BAL_BC_ADD: return "ADD";
         case BAL_BC_SUBTRACT: return "SUBTRACT";
         case BAL_BC_MULTIPLY: return "MULTIPLY";
@@ -85,6 +93,10 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_RETURN)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
+            case BAL_BC_STRING_CONSTANT:
+                if (in.operand < 0 || (size_t)in.operand >= program->string_count) return set_error(error, error_size, "string constant index out of range");
+                next++;
+                break;
             case BAL_BC_CONSTANT:
                 if (in.operand < 0 || (size_t)in.operand >= program->constant_count)
                     return set_error(error, error_size, "constant index out of range");
@@ -171,6 +183,7 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
     if (!program->instruction_count) return set_error(error, error_size, "empty bytecode program");
     if (program->instruction_count > BAL_BC_MAX_INSTRUCTIONS)
         return set_error(error, error_size, "instruction count exceeds limit");
+    if (program->string_count > BAL_BC_MAX_CONSTANTS) return set_error(error, error_size, "string constant count exceeds limit");
     if (program->constant_count > BAL_BC_MAX_CONSTANTS)
         return set_error(error, error_size, "constant count exceeds limit");
     if (program->local_count > BAL_BC_MAX_LOCALS)
@@ -197,13 +210,15 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
 }
 
 int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
-    double stack[BAL_BC_MAX_STACK];
+    BalVmValue stack[BAL_BC_MAX_STACK];
     BalVmFrame frames[BAL_BC_MAX_FRAMES];
     size_t stack_count = 0, steps = 0, ip = 0, frame_count = 0;
     size_t main_locals = program ? program->local_count : 0;
 
     if (result) {
         result->value = 0.0;
+        result->type = BAL_VM_NUMBER;
+        result->string[0] = '\0';
         result->error[0] = '\0';
     }
     if (!program || !result) return 0;
@@ -221,16 +236,23 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
             return 0;
         }
         BalInstruction in = program->instructions[ip];
-        double right, left;
-        double *locals = frames[frame_count].locals;
+        BalVmValue *locals = frames[frame_count].locals;
         size_t local_count = frame_count == 0 ? main_locals :
             program->functions[frames[frame_count].function_index].local_count;
         switch (in.opcode) {
             case BAL_BC_CONSTANT:
-                stack[stack_count++] = program->constants[in.operand];
+                stack[stack_count].type = BAL_VM_NUMBER;
+                stack[stack_count].number = program->constants[in.operand];
+                stack_count++;
+                break;
+            case BAL_BC_STRING_CONSTANT:
+                stack[stack_count].type = BAL_VM_STRING;
+                memcpy(stack[stack_count].string, program->strings[in.operand], BAL_BC_MAX_STRING);
+                stack_count++;
                 break;
             case BAL_BC_NEGATE:
-                stack[stack_count - 1] = -stack[stack_count - 1];
+                if (stack[stack_count - 1].type != BAL_VM_NUMBER) { snprintf(result->error, sizeof(result->error), "%s", "unary minus requires a number"); return 0; }
+                stack[stack_count - 1].number = -stack[stack_count - 1].number;
                 break;
             case BAL_BC_LOAD_LOCAL:
                 if ((size_t)in.operand >= local_count) {
@@ -247,37 +269,41 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 locals[in.operand] = stack[--stack_count];
                 break;
             case BAL_BC_ADD: case BAL_BC_SUBTRACT: case BAL_BC_MULTIPLY: case BAL_BC_DIVIDE:
-                right = stack[--stack_count];
-                left = stack[stack_count - 1];
-                if (in.opcode == BAL_BC_ADD) stack[stack_count - 1] = left + right;
-                else if (in.opcode == BAL_BC_SUBTRACT) stack[stack_count - 1] = left - right;
-                else if (in.opcode == BAL_BC_MULTIPLY) stack[stack_count - 1] = left * right;
+                { BalVmValue rhs = stack[--stack_count]; BalVmValue *lhs = &stack[stack_count - 1];
+                if (in.opcode == BAL_BC_ADD && lhs->type == BAL_VM_STRING && rhs.type == BAL_VM_STRING) {
+                    size_t a = strlen(lhs->string), b = strlen(rhs.string);
+                    if (a + b >= BAL_BC_MAX_STRING) { snprintf(result->error, sizeof(result->error), "%s", "string concatenation exceeds length limit"); return 0; }
+                    memcpy(lhs->string + a, rhs.string, b + 1);
+                } else if (lhs->type != BAL_VM_NUMBER || rhs.type != BAL_VM_NUMBER) { snprintf(result->error, sizeof(result->error), "%s", "arithmetic requires numbers (or two strings with +)"); return 0; }
+                else if (in.opcode == BAL_BC_ADD) lhs->number += rhs.number;
+                else if (in.opcode == BAL_BC_SUBTRACT) lhs->number -= rhs.number;
+                else if (in.opcode == BAL_BC_MULTIPLY) lhs->number *= rhs.number;
                 else {
-                    if (right == 0.0) {
+                    if (rhs.number == 0.0) {
                         snprintf(result->error, sizeof(result->error), "%s", "division by zero");
                         return 0;
                     }
-                    stack[stack_count - 1] = left / right;
-                }
+                    lhs->number /= rhs.number;
+                } }
                 break;
             case BAL_BC_EQUAL: case BAL_BC_NOT_EQUAL: case BAL_BC_LESS:
             case BAL_BC_LESS_EQUAL: case BAL_BC_GREATER: case BAL_BC_GREATER_EQUAL:
-                right = stack[--stack_count]; left = stack[stack_count - 1];
-                if (in.opcode == BAL_BC_EQUAL) stack[stack_count - 1] = (left == right);
-                else if (in.opcode == BAL_BC_NOT_EQUAL) stack[stack_count - 1] = (left != right);
-                else if (in.opcode == BAL_BC_LESS) stack[stack_count - 1] = (left < right);
-                else if (in.opcode == BAL_BC_LESS_EQUAL) stack[stack_count - 1] = (left <= right);
-                else if (in.opcode == BAL_BC_GREATER) stack[stack_count - 1] = (left > right);
-                else stack[stack_count - 1] = (left >= right);
+                { BalVmValue rhs = stack[--stack_count]; BalVmValue *lhs = &stack[stack_count - 1]; int cmp;
+                if (lhs->type != rhs.type) { if (in.opcode != BAL_BC_EQUAL && in.opcode != BAL_BC_NOT_EQUAL) { snprintf(result->error, sizeof(result->error), "%s", "ordering comparison requires numbers"); return 0; } cmp = 1; }
+                else if (lhs->type == BAL_VM_STRING) cmp = strcmp(lhs->string, rhs.string);
+                else cmp = (lhs->number > rhs.number) - (lhs->number < rhs.number);
+                int answer = in.opcode == BAL_BC_EQUAL ? cmp == 0 : in.opcode == BAL_BC_NOT_EQUAL ? cmp != 0 : in.opcode == BAL_BC_LESS ? cmp < 0 : in.opcode == BAL_BC_LESS_EQUAL ? cmp <= 0 : in.opcode == BAL_BC_GREATER ? cmp > 0 : cmp >= 0;
+                lhs->type = BAL_VM_NUMBER; lhs->number = (double)answer; }
                 break;
             case BAL_BC_JUMP:
                 ip = (size_t)in.operand;
                 continue;
             case BAL_BC_JUMP_IF_FALSE:
-                if (stack[--stack_count] == 0.0) {
+                { BalVmValue cond = stack[--stack_count]; int false_value = cond.type == BAL_VM_NUMBER ? cond.number == 0.0 : cond.string[0] == '\0';
+                if (false_value) {
                     ip = (size_t)in.operand;
                     continue;
-                }
+                } }
                 break;
             case BAL_BC_CALL: {
                 const BalBytecodeFunction *fn = &program->functions[in.operand];
@@ -303,9 +329,11 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 continue;
             }
             case BAL_BC_RETURN: {
-                double returned = stack[--stack_count];
+                BalVmValue returned = stack[--stack_count];
                 if (frame_count == 0) {
-                    result->value = returned;
+                    result->type = returned.type;
+                    if (returned.type == BAL_VM_NUMBER) result->value = returned.number;
+                    else memcpy(result->string, returned.string, BAL_BC_MAX_STRING);
                     return 1;
                 }
                 size_t return_ip = frames[frame_count].return_ip;
