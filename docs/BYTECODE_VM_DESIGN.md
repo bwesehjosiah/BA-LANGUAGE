@@ -26,6 +26,17 @@ This prototype is intentionally not a complete BAL VM. It does not yet execute
 variables, functions, branches, loops, strings, arrays, maps, objects, modules,
 exceptions or garbage-collected values.
 
+## AST-to-bytecode expression compiler
+
+`compiler/bytecode_compiler.c` compiles numeric AST expressions into verified
+stack bytecode. The supported subset is numeric literals, unary plus/minus, and
+the four arithmetic operators. Operator precedence and parentheses come from
+the existing BAL parser. Unsupported AST nodes and comparison operators are
+rejected rather than silently miscompiled. This is expression-level compilation
+only: whole programs, variables, assignments, and `show` statements are not yet
+compiled into VM instructions. `tests/test_bytecode_compiler.sh` exercises the
+pipeline from BAL source through lexer, parser, compiler, verifier, and VM.
+
 ## Planned instruction families
 
 - Values: constants, nil, booleans, strings, pop, duplicate.

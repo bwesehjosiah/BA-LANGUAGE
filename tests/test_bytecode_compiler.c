@@ -1,0 +1,79 @@
+#include "../compiler/bytecode_compiler.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static int run_expression(const char *source, double expected) {
+    BalTokenList tokens = {0};
+    BalAstNode *root = NULL;
+    BalParseError parse_error;
+    BalBytecodeCompileError compile_error;
+    BalBytecode program;
+    BalVmResult result;
+    BalLexError lex_error;
+
+    if (!bal_lex(source, &tokens, &lex_error)) {
+        fprintf(stderr, "lex failed: %s\n", lex_error.message);
+        return 0;
+    }
+    if (!bal_parse(&tokens, &root, &parse_error)) {
+        fprintf(stderr, "parse failed: %s\n", parse_error.message);
+        bal_tokens_free(&tokens);
+        return 0;
+    }
+    const BalAstNode *expression = root->child;
+    if (!expression || expression->next || expression->kind != BAL_N_SHOW ||
+        !expression->child || expression->child->next) {
+        fprintf(stderr, "expected one show statement with one expression\n");
+        bal_ast_free(root);
+        bal_tokens_free(&tokens);
+        return 0;
+    }
+    expression = expression->child;
+    if (!bal_bytecode_compile_expression(expression, &program, &compile_error)) {
+        fprintf(stderr, "compile failed: %s\n", compile_error.message);
+        bal_ast_free(root);
+        bal_tokens_free(&tokens);
+        return 0;
+    }
+    int ok = bal_vm_execute(&program, &result) &&
+             fabs(result.value - expected) < 1e-10;
+    if (!ok) fprintf(stderr, "VM result mismatch for: %s (got %.12g)\n",
+                     source, result.value);
+    bal_ast_free(root);
+    bal_tokens_free(&tokens);
+    return ok;
+}
+
+static int rejects_expression(const char *source) {
+    BalTokenList tokens = {0};
+    BalAstNode *root = NULL;
+    BalParseError parse_error;
+    BalBytecodeCompileError compile_error;
+    BalBytecode program;
+    BalLexError lex_error;
+    if (!bal_lex(source, &tokens, &lex_error)) return 0;
+    if (!bal_parse(&tokens, &root, &parse_error)) {
+        bal_tokens_free(&tokens);
+        return 0;
+    }
+    const BalAstNode *statement = root->child;
+    int rejected = statement && statement->kind == BAL_N_SHOW && statement->child &&
+                   !bal_bytecode_compile_expression(statement->child, &program,
+                                                     &compile_error);
+    bal_ast_free(root);
+    bal_tokens_free(&tokens);
+    return rejected;
+}
+
+int main(void) {
+    if (!run_expression("show(1 + 2 * 3)\n", 7.0)) return 1;
+    if (!run_expression("show((8 - 3) * 2)\n", 10.0)) return 1;
+    if (!run_expression("show(-4 + +6 / 2)\n", -1.0)) return 1;
+    if (!run_expression("show(20 / (2 + 3))\n", 4.0)) return 1;
+    if (!rejects_expression("show(1 < 2)\n")) return 1;
+    if (!rejects_expression("show(name + 2)\n")) return 1;
+    puts("BAL AST-to-bytecode expression compiler tests passed.");
+    return 0;
+}

@@ -20,6 +20,8 @@ jobs:
         run: sh tests/test_parser.sh
       - name: Test bytecode VM foundation
         run: sh tests/test_bytecode_vm.sh
+      - name: Test AST-to-bytecode expression compiler
+        run: sh tests/test_bytecode_compiler.sh
       - name: Test functions
         run: sh tests/test_functions.sh
       - name: Test AST runtime
