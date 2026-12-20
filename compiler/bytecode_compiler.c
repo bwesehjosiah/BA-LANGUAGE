@@ -20,6 +20,7 @@ static size_t compiled_function_count;
 static const BalAstNode *compiled_classes[BAL_BC_MAX_FUNCTIONS];
 static BalToken compiled_class_names[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_class_count;
+static const BalAstNode *compiled_program_root;
 
 static int compile_error(BalBytecodeCompileError *error, const char *message) {
     if (error) snprintf(error->message, sizeof(error->message), "%s", message);
@@ -59,6 +60,17 @@ static const BalAstNode *class_interfaces_node(size_t index) {
 static const BalAstNode *class_body_node(size_t index) {
     const BalAstNode *interfaces = class_interfaces_node(index);
     return interfaces ? interfaces->next : NULL;
+}
+
+static const BalAstNode *find_interface(BalToken name) {
+    for (const BalAstNode *node = compiled_program_root ? compiled_program_root->child : NULL;
+         node; node = node->next) {
+        if (node->kind != BAL_N_INTERFACE) continue;
+        const BalAstNode *interface_name = node->child;
+        if (interface_name && interface_name->kind == BAL_N_IDENTIFIER &&
+            same_name(interface_name->token, name)) return node;
+    }
+    return NULL;
 }
 
 static int find_class_index(BalToken name) {
@@ -243,9 +255,9 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         if (class_index < compiled_class_count) {
             const BalAstNode *interfaces = class_interfaces_node(class_index);
             const BalAstNode *body = class_body_node(class_index);
-            if (!interfaces || interfaces->kind != BAL_N_INTERFACES || interfaces->child ||
+            if (!interfaces || interfaces->kind != BAL_N_INTERFACES ||
                 !body || body->kind != BAL_N_BLOCK || body->next)
-                return compile_error(error, "bytecode classes currently do not support interfaces");
+                return compile_error(error, "malformed bytecode class declaration");
             if (!bal_bytecode_emit(program, BAL_BC_OBJECT_NEW, 0) ||
                 !bal_bytecode_emit(program, BAL_BC_OBJECT_SET_CLASS, (int)class_index))
                 return compile_error(error, "bytecode instruction limit exceeded");
@@ -501,7 +513,8 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if(!emit_statements(body->child,program,locals,error)) return 0;
             if(!bal_bytecode_emit(program,BAL_BC_JUMP,(int)loop_start)) return compile_error(error,"bytecode instruction limit exceeded");
             program->instructions[exit_jump].operand=(int)program->instruction_count;
-        } else if (statement->kind == BAL_N_FUNCTION || statement->kind == BAL_N_CLASS) {
+        } else if (statement->kind == BAL_N_FUNCTION || statement->kind == BAL_N_CLASS ||
+                   statement->kind == BAL_N_INTERFACE) {
             continue;
         } else return compile_error(error,"unsupported statement in bytecode program");
     }
@@ -517,6 +530,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         return compile_error(error, "expected a BAL program or block");
     bal_bytecode_init(program);
     compiled_function_count = 0;
+    compiled_program_root = root;
 
     /* Collect declarations first so calls may be forward or recursive. */
     for (const BalAstNode *node = root->child; node; node = node->next) {
@@ -609,6 +623,33 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             compiled_function_is_method[compiled_function_count] = 1;
             compiled_function_owner[compiled_function_count] = c;
             compiled_function_count++;
+        }
+    }
+
+    /* Validate every declared interface against the class and its ancestors. */
+    for (size_t c = 0; c < compiled_class_count; ++c) {
+        const BalAstNode *interfaces = class_interfaces_node(c);
+        for (const BalAstNode *required = interfaces ? interfaces->child : NULL;
+             required; required = required->next) {
+            const BalAstNode *interface_node = find_interface(required->token);
+            const BalAstNode *interface_name = interface_node ? interface_node->child : NULL;
+            const BalAstNode *interface_body = interface_name ? interface_name->next : NULL;
+            if (!interface_node || !interface_body || interface_body->kind != BAL_N_BLOCK || interface_body->next)
+                return compile_error(error, "unknown or malformed bytecode interface");
+            for (const BalAstNode *signature = interface_body->child; signature; signature = signature->next) {
+                if (signature->kind != BAL_N_FUNCTION || !signature->is_abstract)
+                    return compile_error(error, "bytecode interfaces may contain method signatures only");
+                const BalAstNode *required_name = signature->child;
+                const BalAstNode *required_params = required_name ? required_name->next : NULL;
+                if (!required_name || !required_params || required_params->kind != BAL_N_PARAMETERS)
+                    return compile_error(error, "malformed bytecode interface method signature");
+                size_t required_arity = 1;
+                for (const BalAstNode *param = required_params->child; param; param = param->next)
+                    required_arity++;
+                int implementation = find_method_in_class_chain(c, required_name->token);
+                if (implementation < 0 || compiled_function_arities[implementation] != required_arity)
+                    return compile_error(error, "class does not implement an interface method with matching arity");
+            }
         }
     }
 

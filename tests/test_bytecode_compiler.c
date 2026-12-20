@@ -186,6 +186,10 @@ int main(void) {
     if (!run_program("let user = object()\nset_property(user, \"age\", 21)\nshow(user.age)\n", 21.0)) return 1;
     if (!run_program("let user = object()\nuser.age = 22\nshow(user.age)\n", 22.0)) return 1;
     if (!run_program("let outer = object()\nlet inner = object()\nset_property(inner, \"score\", 99)\nset_property(outer, \"profile\", inner)\nshow(get_property(get_property(outer, \"profile\"), \"score\"))\n", 99.0)) return 1;
+    if (!run_program("interface Printable {\n function print(value)\n}\nclass Report implements Printable {\n function print(value) { return value + 1 }\n}\nlet report = Report()\nshow(report.print(41))\n", 42.0)) { puts("interface implementation failed"); return 1; }
+    if (!run_program("interface Scorable {\n function score()\n}\nclass Base {\n function score() { return 40 }\n}\nclass Child extends Base implements Scorable {\n}\nlet child = Child()\nshow(child.score() + 2)\n", 42.0)) { puts("inherited interface implementation failed"); return 1; }
+    if (!rejects_program("interface Printable {\n function print(value)\n}\nclass Report implements Printable {\n}\nshow(1)\n")) { puts("missing interface method was accepted"); return 1; }
+    if (!rejects_program("interface Printable {\n function print(value)\n}\nclass Report implements Printable {\n function print() { return 1 }\n}\nshow(1)\n")) { puts("wrong interface method arity was accepted"); return 1; }
     puts("BAL AST-to-bytecode compiler and local variable tests passed.");
     return 0;
 }
