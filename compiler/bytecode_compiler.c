@@ -302,8 +302,6 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
                 const BalAstNode *field_body = class_body_node(class_chain[--chain_count]);
                 for (const BalAstNode *field = field_body ? field_body->child : NULL; field; field = field->next) {
                 if (field->kind != BAL_N_LET || field->is_static) continue;
-                if (field->visibility != 0)
-                    return compile_error(error, "bytecode classes currently support public fields only");
                 const BalAstNode *field_name = field->child;
                 const BalAstNode *initial = field_name ? field_name->next : NULL;
                 if (!field_name || field_name->kind != BAL_N_IDENTIFIER || !initial || initial->next ||
@@ -617,6 +615,20 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         if (parent >= (int)c) return compile_error(error, "parent bytecode class must be declared before its child");
         program->class_parents[c] = parent;
         const BalAstNode *body = class_body_node(c);
+        for (const BalAstNode *field = body ? body->child : NULL; field; field = field->next) {
+            if (field->kind != BAL_N_LET) continue;
+            const BalAstNode *field_name = field->child;
+            if (!field_name || field_name->kind != BAL_N_IDENTIFIER || program->field_count >= BAL_BC_MAX_FIELDS)
+                return compile_error(error, "invalid or excessive bytecode class fields");
+            char field_text[BAL_BC_MAX_STRING];
+            if (!field_name->token.start || field_name->token.length >= sizeof(field_text)) return compile_error(error, "invalid bytecode field name");
+            memcpy(field_text, field_name->token.start, field_name->token.length); field_text[field_name->token.length] = '\0';
+            int field_name_index = bal_bytecode_add_string(program, field_text);
+            if (field_name_index < 0) return compile_error(error, "field name constant limit exceeded");
+            BalBytecodeField *metadata = &program->fields[program->field_count++];
+            metadata->owner_class = (int)c; metadata->name_string = field_name_index;
+            metadata->is_static = field->is_static; metadata->is_private = field->visibility == 1;
+        }
         for (const BalAstNode *method = body ? body->child : NULL; method; method = method->next) {
             if (method->kind != BAL_N_FUNCTION) continue;
             const BalAstNode *method_name = method->child;
@@ -686,7 +698,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             if (field->kind != BAL_N_LET || !field->is_static) continue;
             const BalAstNode *field_name = field->child;
             const BalAstNode *initial = field_name ? field_name->next : NULL;
-            if (field->visibility != 0 || !field_name || field_name->kind != BAL_N_IDENTIFIER || !initial || initial->next ||
+            if (!field_name || field_name->kind != BAL_N_IDENTIFIER || !initial || initial->next ||
                 (initial->kind != BAL_N_NUMBER && initial->kind != BAL_N_STRING))
                 return compile_error(error, "static fields require public number or string literal defaults");
             char key[BAL_BC_MAX_STRING];
@@ -749,6 +761,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             if (name_constant < 0) return compile_error(error, "method name constant limit exceeded");
             program->functions[added_function].is_method = 1;
             program->functions[added_function].is_static = compiled_function_is_static[i];
+            program->functions[added_function].is_private = function->visibility == 1;
             program->functions[added_function].owner_class = (int)compiled_function_owner[i];
             program->functions[added_function].method_name_string = name_constant;
         }

@@ -11,7 +11,7 @@ typedef struct {
 
 typedef struct { char key[BAL_BC_MAX_STRING]; BalVmValue value; } BalVmMapEntry;
 typedef struct { BalVmMapEntry items[BAL_BC_MAX_MAP_ITEMS]; size_t count; } BalVmMap;
-typedef struct { BalVmMapEntry properties[BAL_BC_MAX_OBJECT_PROPERTIES]; size_t count; int class_id; } BalVmObject;
+typedef struct { BalVmMapEntry properties[BAL_BC_MAX_OBJECT_PROPERTIES]; size_t count; int class_id; int is_class_storage; } BalVmObject;
 
 typedef struct {
     size_t return_ip;
@@ -50,7 +50,7 @@ int bal_bytecode_add_function(BalBytecode *program, size_t entry, size_t end,
         arity > local_count || local_count > BAL_BC_MAX_LOCALS ||
         entry >= end || end > BAL_BC_MAX_INSTRUCTIONS) return -1;
     size_t index = program->function_count++;
-    program->functions[index] = (BalBytecodeFunction){entry, end, local_count, arity, -1, -1, 0, 0};
+    program->functions[index] = (BalBytecodeFunction){entry, end, local_count, arity, -1, -1, 0, 0, 0};
     return (int)index;
 }
 
@@ -286,6 +286,11 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
     if (program->local_count > BAL_BC_MAX_LOCALS)
         return set_error(error, error_size, "local count exceeds limit");
     if (program->class_count > BAL_BC_MAX_CLASSES) return set_error(error, error_size, "class count exceeds limit");
+    if (program->field_count > BAL_BC_MAX_FIELDS) return set_error(error, error_size, "field metadata count exceeds limit");
+    for (size_t i = 0; i < program->field_count; ++i)
+        if (program->fields[i].owner_class < 0 || (size_t)program->fields[i].owner_class >= program->class_count ||
+            program->fields[i].name_string < 0 || (size_t)program->fields[i].name_string >= program->string_count)
+            return set_error(error, error_size, "invalid field metadata");
     if (program->function_count > BAL_BC_MAX_FUNCTIONS)
         return set_error(error, error_size, "function count exceeds limit");
     main_end = program->main_end ? program->main_end : program->instruction_count;
@@ -306,6 +311,23 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
     if (program->function_count && expected_entry != program->instruction_count)
         return set_error(error, error_size, "unclaimed instructions after function regions");
     return 1;
+}
+
+static int field_access_denied(const BalBytecode *program, int class_id, const char *name,
+                               int caller_class, int is_static, int is_write) {
+    int current = class_id;
+    for (size_t depth = 0; depth < program->class_count && current >= 0 && (size_t)current < program->class_count; ++depth) {
+        int next_class = program->class_parents[current];
+        for (size_t i = 0; i < program->field_count; ++i) {
+            const BalBytecodeField *field = &program->fields[i];
+            if (field->owner_class == current && field->is_static == is_static &&
+                strcmp(program->strings[field->name_string], name) == 0)
+                return field->is_private && caller_class != field->owner_class;
+        }
+        current = next_class;
+    }
+    (void)is_write;
+    return 0;
 }
 
 int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
@@ -332,7 +354,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     memset(objects, 0, sizeof(objects));
     for (size_t oi = 0; oi < BAL_BC_MAX_OBJECTS; ++oi) objects[oi].class_id = -1;
     if (program && program->class_count > BAL_BC_MAX_OBJECTS) { snprintf(result->error, sizeof(result->error), "%s", "static class storage limit exceeded"); return 0; }
-    for (size_t ci = 0; program && ci < program->class_count; ++ci) objects[ci].class_id = -2;
+    for (size_t ci = 0; program && ci < program->class_count; ++ci) { objects[ci].class_id = (int)ci; objects[ci].is_class_storage = 1; }
     frames[0].function_index = (size_t)-1;
 
     for (;;) {
@@ -417,6 +439,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 }
                 if (method_index < 0) { snprintf(result->error, sizeof(result->error), "method '%s' not found for object's class", program->strings[name_index]); return 0; }
                 const BalBytecodeFunction *fn = &program->functions[method_index];
+                int caller_class = frame_count == 0 || frames[frame_count].function_index == (size_t)-1 ? -1 : program->functions[frames[frame_count].function_index].owner_class;
+                if (fn->is_private && caller_class != fn->owner_class) { snprintf(result->error, sizeof(result->error), "private method access denied: '%s'", program->strings[name_index]); return 0; }
                 if (fn->arity != argc + 1) { snprintf(result->error, sizeof(result->error), "method '%s' argument count mismatch", program->strings[name_index]); return 0; }
                 if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); return 0; }
                 BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
@@ -442,6 +466,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 }
                 if (method_index < 0) { snprintf(result->error, sizeof(result->error), "static method '%s' not found", program->strings[name_index]); return 0; }
                 const BalBytecodeFunction *fn = &program->functions[method_index];
+                int caller_class = frame_count == 0 || frames[frame_count].function_index == (size_t)-1 ? -1 : program->functions[frames[frame_count].function_index].owner_class;
+                if (fn->is_private && caller_class != fn->owner_class) { snprintf(result->error, sizeof(result->error), "private static method access denied: '%s'", program->strings[name_index]); return 0; }
                 if (fn->arity != argc) { snprintf(result->error, sizeof(result->error), "static method '%s' argument count mismatch", program->strings[name_index]); return 0; }
                 if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); return 0; }
                 size_t base = stack_count - argc;
@@ -454,7 +480,9 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 BalVmValue value = stack[--stack_count]; BalVmValue key = stack[--stack_count]; BalVmValue object = stack[--stack_count];
                 if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || key.type != BAL_VM_STRING) { snprintf(result->error, sizeof(result->error), "%s", "set_property() expects an object, string property name, and value"); return 0; }
                 BalVmObject *instance = &objects[object.object_id]; size_t i;
+                int caller_class = frame_count == 0 || frames[frame_count].function_index == (size_t)-1 ? -1 : program->functions[frames[frame_count].function_index].owner_class;
                 for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
+                if (i < instance->count && instance->class_id >= 0 && field_access_denied(program, instance->class_id, key.string, caller_class, instance->is_class_storage, 1)) { snprintf(result->error, sizeof(result->error), "private property write denied: '%s'", key.string); return 0; }
                 if (i == instance->count) { if (instance->count >= BAL_BC_MAX_OBJECT_PROPERTIES) { snprintf(result->error, sizeof(result->error), "%s", "object property limit exceeded"); return 0; } snprintf(instance->properties[i].key, sizeof(instance->properties[i].key), "%s", key.string); instance->count++; }
                 instance->properties[i].value = value; stack[stack_count].type = BAL_VM_NUMBER; stack[stack_count].number = 1.0; stack_count++;
                 break;
@@ -463,6 +491,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 BalVmValue key = stack[--stack_count]; BalVmValue object = stack[--stack_count];
                 if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || key.type != BAL_VM_STRING) { snprintf(result->error, sizeof(result->error), "%s", "object property lookup expects an object and string property name"); return 0; }
                 BalVmObject *instance = &objects[object.object_id]; size_t i;
+                int caller_class = frame_count == 0 || frames[frame_count].function_index == (size_t)-1 ? -1 : program->functions[frames[frame_count].function_index].owner_class;
+                if (in.opcode == BAL_BC_OBJECT_GET && instance->class_id >= 0 && field_access_denied(program, instance->class_id, key.string, caller_class, instance->is_class_storage, 0)) { snprintf(result->error, sizeof(result->error), "private property access denied: '%s'", key.string); return 0; }
                 for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
                 if (in.opcode == BAL_BC_OBJECT_HAS_PROPERTY) { stack[stack_count].type = BAL_VM_NUMBER; stack[stack_count].number = (double)(i < instance->count); }
                 else if (i == instance->count) { snprintf(result->error, sizeof(result->error), "property '%s' does not exist", key.string); return 0; }

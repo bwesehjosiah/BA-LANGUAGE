@@ -18,6 +18,7 @@
 #define BAL_BC_MAX_OBJECTS 32
 #define BAL_BC_MAX_OBJECT_PROPERTIES 64
 #define BAL_BC_MAX_CLASSES 64
+#define BAL_BC_MAX_FIELDS 128
 
 typedef enum {
     BAL_BC_CONSTANT = 0,
@@ -74,7 +75,10 @@ typedef struct {
     int method_name_string;
     int is_method;
     int is_static;
+    int is_private;
 } BalBytecodeFunction;
+
+typedef struct { int owner_class; int name_string; int is_static; int is_private; } BalBytecodeField;
 
 typedef struct {
     BalInstruction instructions[BAL_BC_MAX_INSTRUCTIONS];
@@ -89,6 +93,8 @@ typedef struct {
     size_t function_count;
     size_t class_count;
     int class_parents[BAL_BC_MAX_CLASSES];
+    BalBytecodeField fields[BAL_BC_MAX_FIELDS];
+    size_t field_count;
 } BalBytecode;
 
 typedef enum { BAL_VM_NUMBER, BAL_VM_STRING, BAL_VM_ARRAY, BAL_VM_MAP, BAL_VM_OBJECT } BalVmValueType;
