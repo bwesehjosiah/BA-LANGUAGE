@@ -1,0 +1,117 @@
+{
+  "scopeName": "source.bal",
+  "name": "BA LANGUAGE",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#builtins"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#function-calls"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.bal",
+          "match": "#.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.bal",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.bal",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.bal",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.bal",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.bal",
+          "match": "\\b\\d+(?:\\.\\d+)?\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "name": "keyword.control.bal",
+      "match": "\\b(let|show|if|else|while|for|in|function|return|break|continue|try|catch|import|class|public|private|static|interface|abstract|implements|enum|switch|case|default)\\b"
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.bal",
+          "match": "\\b(true|false|null)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "name": "support.function.bal",
+      "match": "\\b(input|to_number|to_string|length|push|pop|map|get|set|keys|values|read_file|write_file|append_file|file_exists|split|join|abs|sqrt|pow|floor|ceil|round|min|max)\\b(?=\\s*\\()"
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "entity.name.type.class.bal",
+          "match": "\\b(class|interface|enum)\\s+([A-Z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.bal"
+            },
+            "2": {
+              "name": "entity.name.type.bal"
+            }
+          }
+        }
+      ]
+    },
+    "function-calls": {
+      "name": "entity.name.function.bal",
+      "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+    },
+    "operators": {
+      "name": "keyword.operator.bal",
+      "match": "(==|!=|>=|<=|\\.\\.|[+*/=<>&-])"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "BAL function": {
+    "prefix": "function",
+    "body": ["function ${1:name}(${2:parameters}) {", "    $0", "}"],
+    "description": "Create a BA LANGUAGE function"
+  },
+  "BAL if/else": {
+    "prefix": "ifelse",
+    "body": ["if ${1:condition} {", "    $2", "} else {", "    $0", "}"],
+    "description": "Create an if/else block"
+  },
+  "BAL while loop": {
+    "prefix": "while",
+    "body": ["while ${1:condition} {", "    $0", "}"],
+    "description": "Create a while loop"
+  },
+  "BAL for loop": {
+    "prefix": "forin",
+    "body": ["for ${1:item} in ${2:items} {", "    $0", "}"],
+    "description": "Create a for-in loop"
+  },
+  "BAL switch": {
+    "prefix": "switch",
+    "body": ["switch ${1:value} {", "    case ${2:option}: ", "        $3", "    default:", "        $0", "}"],
+    "description": "Create a switch statement"
+  },
+  "BAL class": {
+    "prefix": "class",
+    "body": ["class ${1:Name} {", "    public function ${2:init}() {", "        $0", "    }", "}"],
+    "description": "Create a BAL class"
+  },
+  "BAL enum": {
+    "prefix": "enum",
+    "body": ["enum ${1:Name} {", "    ${2:FIRST}", "    ${3:SECOND}", "}"],
+    "description": "Create a BAL enum"
+  },
+  "BAL print": {
+    "prefix": "show",
+    "body": ["show(${1:value})"],
+    "description": "Print a value"
+  }
+}
