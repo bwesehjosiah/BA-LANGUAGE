@@ -241,3 +241,7 @@ function echo(value: string): string => value
 ```
 
 The bytecode VM validates annotated arguments when functions and methods are called, and validates explicit return values. It also reports a runtime error if a function with a declared return type reaches its implicit end without returning a value. Supported annotations include built-in value types and specific enum names.
+
+## Typed class fields
+
+Instance and static class fields support the same runtime type annotations as typed variables. The bytecode VM checks a field's initial value during construction and every later property write. Inherited field metadata is resolved through the runtime class hierarchy, so assignments to inherited typed fields are checked as well. Supported field types include built-in value types and specific enum names.

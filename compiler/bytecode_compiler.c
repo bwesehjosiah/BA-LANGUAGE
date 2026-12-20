@@ -1247,6 +1247,9 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             if (field_name_index < 0) return compile_error(error, "field name constant limit exceeded");
             BalBytecodeField *metadata = &program->fields[program->field_count++];
             metadata->owner_class = (int)c; metadata->name_string = field_name_index;
+            metadata->type_string = field->declared_type[0] ? bal_bytecode_add_string(program, field->declared_type) : -1;
+            if (field->declared_type[0] && metadata->type_string < 0)
+                return compile_error(error, "class field type metadata limit exceeded");
             metadata->is_static = field->is_static; metadata->is_private = field->visibility == 1; metadata->is_protected = field->visibility == 2;
         }
         for (const BalAstNode *method = body ? body->child : NULL; method; method = method->next) {

@@ -268,3 +268,18 @@ function echo(value: string): string => value
 ```
 
 The bytecode VM enforces argument types, return types, and missing returns.
+
+### Typed class fields
+
+Class fields can declare runtime-checked types. The bytecode VM checks field defaults during object construction and validates every later assignment, including inherited and static fields:
+
+```bal
+class Account {
+    let balance: number = 0
+    static let currency: string = "NGN"
+}
+
+let account = Account()
+account.balance = 250
+Account.currency = "NGN"
+```
