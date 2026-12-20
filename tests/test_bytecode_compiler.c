@@ -145,6 +145,11 @@ int main(void) {
     if (!run_expression("show(20 / (2 + 3))\n", 4.0)) return 1;
     if (!run_expression("show(1 < 2)\n", 1.0)) return 1;
     if (!rejects_expression("show(name + 2)\n")) return 1;
+    if (!run_program("import \"examples/modules/math.bal\"\nshow(square(9))\n", 81.0)) { puts("bytecode module function import failed"); return 1; }
+    if (!run_program("import \"examples/modules/math.bal\"\nimport \"examples/modules/math.bal\"\nshow(add(20, 22))\n", 42.0)) { puts("bytecode duplicate module import failed"); return 1; }
+    if (!run_program("import \"examples/modules/main.bal\"\nshow(square(9))\n", 81.0)) { puts("bytecode nested module import failed"); return 1; }
+    if (!run_string_program("import \"examples/modules/main.bal\"\n", "Module import completed!")) { puts("bytecode imported module statements failed"); return 1; }
+    if (!rejects_program("import \"missing-bytecode-module.bal\"\nshow(1)\n")) { puts("missing bytecode module was not rejected"); return 1; }
     if (!run_program("let x = 10\nlet y = 5\nx = x + y * 2\nshow(x)\n", 20.0)) return 1;
     if (!run_program("let total = 3\ntotal = total * total\nshow(total - 1)\n", 8.0)) return 1;
     if (!rejects_program("let x = 1\nshow(y)\n")) { puts("reject unknown local failed"); return 1; }

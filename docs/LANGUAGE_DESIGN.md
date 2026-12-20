@@ -116,6 +116,8 @@ The current native AST runtime includes:
 - Classes, objects, constructors, this, methods, inheritance, overriding and super.
 - Public/private members, static members, interfaces and abstract classes.
 
+The bytecode compiler also expands quoted-path imports before compilation. Nested imports and duplicate paths are handled, and missing modules fail compilation. Import paths are resolved from the process working directory. The regular CLI continues to use the AST runtime; bytecode imports do not yet imply bytecode is the default execution engine.
+
 These capabilities are covered by individual shell regression tests in tests/. Implementation limits such as maximum collection sizes and recursion/import depths are safeguards, not permanent language-design guarantees.
 
 ## Switch statement semantics

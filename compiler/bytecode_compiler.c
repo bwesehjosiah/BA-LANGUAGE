@@ -870,13 +870,109 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
     return 1;
 }
 
+#define BAL_BC_IMPORT_LIMIT 64
+#define BAL_BC_IMPORT_DEPTH 32
+#define BAL_BC_FLAT_NODE_LIMIT 4096
+static BalAstNode import_roots[BAL_BC_IMPORT_LIMIT];
+static BalAstNode *import_ast_roots[BAL_BC_IMPORT_LIMIT];
+static char *import_sources[BAL_BC_IMPORT_LIMIT];
+static char import_paths[BAL_BC_IMPORT_LIMIT][512];
+static size_t import_count;
+static BalAstNode flattened_nodes[BAL_BC_FLAT_NODE_LIMIT];
+static size_t flattened_count;
+static BalAstNode *flattened_tail;
+
+static int flatten_import_list(const BalAstNode *node, size_t depth,
+                               BalBytecodeCompileError *error) {
+    for (; node; node = node->next) {
+        if (node->kind == BAL_N_IMPORT) {
+            const BalAstNode *path_node = node->child;
+            char path[512];
+            if (!path_node || !path_node->token.start ||
+                path_node->token.length < 2 || path_node->token.length >= sizeof(path))
+                return compile_error(error, "invalid bytecode module import path");
+            memcpy(path, path_node->token.start, path_node->token.length);
+            path[path_node->token.length] = '\0';
+            size_t length = strlen(path);
+            if (path[0] != '"' || path[length - 1] != '"')
+                return compile_error(error, "module import path must be a quoted string");
+            memmove(path, path + 1, length - 2);
+            path[length - 2] = '\0';
+            if (!path[0]) return compile_error(error, "module import path cannot be empty");
+            size_t i;
+            for (i = 0; i < import_count; ++i)
+                if (strcmp(import_paths[i], path) == 0) break;
+            if (i < import_count) continue;
+            if (depth >= BAL_BC_IMPORT_DEPTH || import_count >= BAL_BC_IMPORT_LIMIT)
+                return compile_error(error, "bytecode module import depth or count limit exceeded");
+            FILE *file = fopen(path, "rb");
+            if (!file) return compile_error(error, "could not open imported bytecode module");
+            if (fseek(file, 0, SEEK_END) != 0) { fclose(file); return compile_error(error, "could not seek imported bytecode module"); }
+            long size = ftell(file);
+            if (size < 0 || size > 1024 * 1024 || fseek(file, 0, SEEK_SET) != 0) {
+                fclose(file); return compile_error(error, "imported bytecode module exceeds the 1 MB limit");
+            }
+            char *source = (char *)calloc((size_t)size + 1, 1);
+            if (!source) { fclose(file); return compile_error(error, "out of memory loading bytecode module"); }
+            size_t got = fread(source, 1, (size_t)size, file);
+            int close_status = fclose(file);
+            if (got != (size_t)size || close_status != 0) {
+                free(source); return compile_error(error, "could not read imported bytecode module");
+            }
+            BalTokenList tokens = {0}; BalLexError lex_error = {0};
+            if (!bal_lex(source, &tokens, &lex_error)) {
+                free(source); return compile_error(error, "lexer error in imported bytecode module");
+            }
+            BalAstNode *module_root = NULL; BalParseError parse_error = {0};
+            if (!bal_parse(&tokens, &module_root, &parse_error)) {
+                bal_tokens_free(&tokens); free(source);
+                return compile_error(error, "parser error in imported bytecode module");
+            }
+            bal_tokens_free(&tokens);
+            i = import_count++;
+            snprintf(import_paths[i], sizeof(import_paths[i]), "%s", path);
+            import_sources[i] = source;
+            import_ast_roots[i] = module_root;
+            if (!flatten_import_list(module_root->child, depth + 1, error)) return 0;
+            continue;
+        }
+        if (flattened_count >= BAL_BC_FLAT_NODE_LIMIT)
+            return compile_error(error, "bytecode flattened module statement limit exceeded");
+        BalAstNode *copy = &flattened_nodes[flattened_count++];
+        *copy = *node;
+        copy->next = NULL;
+        if (flattened_tail) flattened_tail->next = copy;
+        else import_roots[0].child = copy;
+        flattened_tail = copy;
+    }
+    return 1;
+}
+
+static void reset_import_expansion(void) {
+    for (size_t i = 0; i < import_count; ++i) {
+        if (import_ast_roots[i]) bal_ast_free(import_ast_roots[i]);
+        free(import_sources[i]);
+        import_ast_roots[i] = NULL; import_sources[i] = NULL;
+        import_paths[i][0] = '\0';
+    }
+    import_count = 0; flattened_count = 0; flattened_tail = NULL;
+    memset(&import_roots[0], 0, sizeof(import_roots[0]));
+}
+
 int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
                                  BalBytecodeCompileError *error) {
     LocalTable locals = {0};
     int saw_show = 0;
+    BalAstNode expanded_root = {0};
     if (error) error->message[0] = '\0';
     if (!root || !program || (root->kind != BAL_N_PROGRAM && root->kind != BAL_N_BLOCK))
         return compile_error(error, "expected a BAL program or block");
+    reset_import_expansion();
+    import_roots[0].kind = BAL_N_PROGRAM;
+    if (!flatten_import_list(root->child, 0, error)) { reset_import_expansion(); return 0; }
+    expanded_root.kind = BAL_N_PROGRAM;
+    expanded_root.child = import_roots[0].child;
+    root = &expanded_root;
     bal_bytecode_init(program);
     compiled_function_count = 0;
     compiled_remember_count = 0;
