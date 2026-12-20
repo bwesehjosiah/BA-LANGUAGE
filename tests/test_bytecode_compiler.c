@@ -205,6 +205,9 @@ int main(void) {
     if (!fails_program("class Calculator {\n static function add(a, b) { return a + b }\n}\nlet calc = Calculator()\nshow(calc.add(1, 2))\n")) { puts("static method was callable through an instance"); return 1; }
     if (!run_program("class Counter {\n static let total = 40\n}\nCounter.total = Counter.total + 2\nshow(Counter.total)\n", 42.0)) { puts("static field read/write failed"); return 1; }
     if (!run_program("class First {\n static let value = 10\n}\nclass Second {\n static let value = 30\n}\nFirst.value = First.value + 2\nshow(First.value + Second.value)\n", 42.0)) { puts("static field isolation failed"); return 1; }
+    if (!run_program("class Parent {\n static let shared = 40\n}\nclass Child extends Parent {\n}\nshow(Child.shared)\n", 40.0)) { puts("inherited static field read failed"); return 1; }
+    if (!run_program("class Parent {\n static let shared = 40\n}\nclass Child extends Parent {\n}\nChild.shared = Child.shared + 2\nshow(Parent.shared)\n", 42.0)) { puts("inherited static field write did not update declaring storage"); return 1; }
+    if (!run_program("class Parent {\n static let shared = 40\n}\nclass Child extends Parent {\n static let shared = 2\n}\nChild.shared = 5\nshow(Parent.shared + Child.shared)\n", 45.0)) { puts("child static field shadowing failed"); return 1; }
     if (!run_program("class Vault {\n private let secret = 40\n private function reveal() { return this.secret }\n function read() { return this.reveal() }\n}\nlet vault = Vault()\nshow(vault.read() + 2)\n", 42.0)) { puts("private member access inside declaring class failed"); return 1; }
     if (!fails_program("class Vault {\n private let secret = 40\n}\nlet vault = Vault()\nshow(vault.secret)\n")) { puts("private field read was allowed"); return 1; }
     if (!fails_program("class Vault {\n private let secret = 40\n}\nlet vault = Vault()\nvault.secret = 9\nshow(1)\n")) { puts("private field write was allowed"); return 1; }

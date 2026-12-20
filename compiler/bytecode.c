@@ -323,6 +323,20 @@ static int class_is_same_or_child(const BalBytecode *program, int candidate, int
     return 0;
 }
 
+static int field_declaring_class(const BalBytecode *program, int class_id, const char *name, int is_static) {
+    int current = class_id;
+    for (size_t depth = 0; depth < program->class_count && current >= 0 &&
+         (size_t)current < program->class_count; ++depth) {
+        for (size_t i = 0; i < program->field_count; ++i) {
+            const BalBytecodeField *field = &program->fields[i];
+            if (field->owner_class == current && field->is_static == is_static &&
+                strcmp(program->strings[field->name_string], name) == 0) return current;
+        }
+        current = program->class_parents[current];
+    }
+    return class_id;
+}
+
 static int field_access_denied(const BalBytecode *program, int class_id, const char *name,
                                int caller_class, int is_static, int is_write) {
     int current = class_id;
@@ -501,8 +515,13 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 BalVmObject *instance = &objects[object.object_id]; size_t i;
                 int caller_class = frame_count == 0 || frames[frame_count].function_index == (size_t)-1 ? -1 : program->functions[frames[frame_count].function_index].owner_class;
                 for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
+                if (instance->is_class_storage) {
+                    int owner = field_declaring_class(program, objects[object.object_id].class_id, key.string, 1);
+                    instance = &objects[owner];
+                    for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
+                }
                 if (i < instance->count && instance->class_id >= 0) {
-                    int denied = field_access_denied(program, instance->class_id, key.string, caller_class, instance->is_class_storage, 1);
+                    int denied = field_access_denied(program, object.object_id < (int)object_count ? objects[object.object_id].class_id : -1, key.string, caller_class, objects[object.object_id].is_class_storage, 1);
                     if (denied) { snprintf(result->error, sizeof(result->error), "%s property write denied: '%s'", denied == 1 ? "private" : "protected", key.string); return 0; }
                 }
                 if (i == instance->count) { if (instance->count >= BAL_BC_MAX_OBJECT_PROPERTIES) { snprintf(result->error, sizeof(result->error), "%s", "object property limit exceeded"); return 0; } snprintf(instance->properties[i].key, sizeof(instance->properties[i].key), "%s", key.string); instance->count++; }
@@ -519,6 +538,11 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     if (denied) { snprintf(result->error, sizeof(result->error), "%s property access denied: '%s'", denied == 1 ? "private" : "protected", key.string); return 0; }
                 }
                 for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
+                if (instance->is_class_storage) {
+                    int owner = field_declaring_class(program, objects[object.object_id].class_id, key.string, 1);
+                    instance = &objects[owner];
+                    for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
+                }
                 if (in.opcode == BAL_BC_OBJECT_HAS_PROPERTY) { stack[stack_count].type = BAL_VM_NUMBER; stack[stack_count].number = (double)(i < instance->count); }
                 else if (i == instance->count) { snprintf(result->error, sizeof(result->error), "property '%s' does not exist", key.string); return 0; }
                 else stack[stack_count] = instance->properties[i].value;
