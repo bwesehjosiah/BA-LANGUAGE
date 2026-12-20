@@ -14,16 +14,17 @@ BAL includes a VS Code extension for `.bal` files, syntax highlighting, snippets
 
 ### Android (Termux)
 
-Add the BA LANGUAGE APT repository once (no source clone or compiler needed):
+Install BAL on a fresh Termux setup with one command (no source clone or compiler needed):
 
 ~~~sh
-curl -fsSL https://raw.githubusercontent.com/bwesehjosiah/BA-LANGUAGE/main/scripts/install-termux-repo.sh | bash
+curl -fsSL https://raw.githubusercontent.com/bwesehjosiah/BA-LANGUAGE/main/scripts/install-termux.sh | bash
 ~~~
 
-Then install BAL like any other Termux package:
+The installer adds the BA LANGUAGE package source and installs the `bal` command. On later installs or updates, use the normal Termux package manager:
 
 ~~~sh
 pkg install bal
+pkg upgrade
 ~~~
 
 Run a BAL program from any folder:
