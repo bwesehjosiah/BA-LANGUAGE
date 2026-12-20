@@ -120,6 +120,11 @@ int main(void) {
     if (!run_program("let x = 4\nif x > 2 {\n show(11)\n} else {\n show(22)\n}\n", 11.0)) return 1;
     if (!run_program("let x = 1\nwhile x < 4 {\n x = x + 1\n}\nshow(x)\n", 4.0)) return 1;
     if (!run_program("let x = 5\nif x == 4 {\n show(1)\n} else {\n show(9)\n}\n", 9.0)) return 1;
+    if (!run_program("function square(x) {\n return x * x\n}\nshow(square(5))\n", 25.0)) return 1;
+    if (!run_program("function combine(a, b) {\n return a * 10 + b\n}\nshow(combine(4, 2))\n", 42.0)) return 1;
+    if (!run_program("function fact(n) {\n if n <= 1 {\n  return 1\n }\n return n * fact(n - 1)\n}\nshow(fact(5))\n", 120.0)) return 1;
+    if (!rejects_program("function one(x) { return x }\nshow(one())\n")) { puts("reject wrong function arity failed"); return 1; }
+    if (!rejects_program("show(missing(2))\n")) { puts("reject unknown function failed"); return 1; }
     puts("BAL AST-to-bytecode compiler and local variable tests passed.");
     return 0;
 }

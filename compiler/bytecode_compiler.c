@@ -7,7 +7,13 @@
 typedef struct {
     BalToken names[BAL_BC_MAX_LOCALS];
     size_t count;
+    size_t base;
 } LocalTable;
+
+static const BalAstNode *compiled_functions[BAL_BC_MAX_FUNCTIONS];
+static BalToken compiled_function_names[BAL_BC_MAX_FUNCTIONS];
+static size_t compiled_function_arities[BAL_BC_MAX_FUNCTIONS];
+static size_t compiled_function_count;
 
 static int compile_error(BalBytecodeCompileError *error, const char *message) {
     if (error) snprintf(error->message, sizeof(error->message), "%s", message);
@@ -21,15 +27,15 @@ static int same_name(BalToken a, BalToken b) {
 
 static int find_local(const LocalTable *locals, BalToken name) {
     for (size_t i = 0; i < locals->count; ++i)
-        if (same_name(locals->names[i], name)) return (int)i + 1;
+        if (same_name(locals->names[i], name)) return (int)i + (int)locals->base;
     return -1;
 }
 
 static int add_local(LocalTable *locals, BalToken name) {
     if (find_local(locals, name) >= 0) return -1;
-    if (locals->count >= BAL_BC_MAX_LOCALS) return -1;
+    if (locals->count + locals->base >= BAL_BC_MAX_LOCALS) return -1;
     locals->names[locals->count] = name;
-    return (int)++locals->count;
+    return (int)(++locals->count + locals->base - 1);
 }
 
 static int emit_expression(const BalAstNode *node, BalBytecode *program,
@@ -57,6 +63,31 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, slot))
             return compile_error(error, "bytecode instruction limit exceeded");
         return 1;
+    }
+
+    if (node->kind == BAL_N_CALL) {
+        const BalAstNode *callee = node->child;
+        const BalAstNode *args = callee ? callee->next : NULL;
+        if (!callee || callee->kind != BAL_N_IDENTIFIER || !args ||
+            args->kind != BAL_N_ARGUMENTS || args->next)
+            return compile_error(error, "unsupported or malformed function call");
+        size_t function_index = compiled_function_count;
+        for (size_t i = 0; i < compiled_function_count; ++i)
+            if (same_name(compiled_function_names[i], callee->token)) {
+                function_index = i;
+                break;
+            }
+        if (function_index == compiled_function_count)
+            return compile_error(error, "unknown function in bytecode program");
+        size_t argument_count = 0;
+        for (const BalAstNode *arg = args->child; arg; arg = arg->next) {
+            if (!emit_expression(arg, program, locals, error)) return 0;
+            argument_count++;
+        }
+        if (argument_count != compiled_function_arities[function_index])
+            return compile_error(error, "function argument count mismatch");
+        return bal_bytecode_emit(program, BAL_BC_CALL, (int)function_index) ||
+               compile_error(error, "bytecode instruction limit exceeded");
     }
 
     if (node->kind == BAL_N_UNARY) {
@@ -132,8 +163,16 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if(!value||value->next) return compile_error(error,"malformed variable assignment");
             if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
                 return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
+        } else if(statement->kind==BAL_N_RETURN) {
+            const BalAstNode *value=statement->child;
+            if (!locals->base) {
+                if (!value || value->next || !emit_expression(value,program,locals,error))
+                    return error && error->message[0] ? 0 : compile_error(error,"malformed return statement");
+                if (!bal_bytecode_emit(program,BAL_BC_RETURN,0)) return compile_error(error,"bytecode instruction limit exceeded");
+            } else return compile_error(error,"return is only supported inside bytecode functions");
         } else if(statement->kind==BAL_N_SHOW) {
             const BalAstNode *value=statement->child;
+            if (!locals->base) return compile_error(error,"show inside bytecode functions is not supported yet");
             if(!value||value->next) return compile_error(error,"malformed show statement");
             if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,0))
                 return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
@@ -165,6 +204,8 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if(!emit_statements(body->child,program,locals,error)) return 0;
             if(!bal_bytecode_emit(program,BAL_BC_JUMP,(int)loop_start)) return compile_error(error,"bytecode instruction limit exceeded");
             program->instructions[exit_jump].operand=(int)program->instruction_count;
+        } else if (statement->kind == BAL_N_FUNCTION) {
+            continue;
         } else return compile_error(error,"unsupported statement in bytecode program");
     }
     return 1;
@@ -172,20 +213,77 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
 
 int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
                                  BalBytecodeCompileError *error) {
-    LocalTable locals={0};
-    int saw_show=0;
-    if(error) error->message[0]='\0';
-    if(!root||!program||(root->kind!=BAL_N_PROGRAM&&root->kind!=BAL_N_BLOCK))
-        return compile_error(error,"expected a BAL program or block");
+    LocalTable locals = {0};
+    int saw_show = 0;
+    if (error) error->message[0] = '\0';
+    if (!root || !program || (root->kind != BAL_N_PROGRAM && root->kind != BAL_N_BLOCK))
+        return compile_error(error, "expected a BAL program or block");
     bal_bytecode_init(program);
-    /* Reserve local slot zero for the most recent show result. */
-    locals.count=0;
-    if(!emit_statements(root->child,program,&locals,error)) return 0;
-    for(size_t i=0;i<program->instruction_count;i++)
-        if(program->instructions[i].opcode==BAL_BC_STORE_LOCAL&&program->instructions[i].operand==0) saw_show=1;
-    if(!saw_show) return compile_error(error,"program must contain at least one show statement");
-    /* User locals use one-based slots; slot zero is the show result. */
-    program->local_count=locals.count+1;
-    if(!bal_bytecode_emit(program,BAL_BC_LOAD_LOCAL,0)) return compile_error(error,"bytecode instruction limit exceeded");
-    return finish_program(program,error);
+    compiled_function_count = 0;
+
+    /* Collect declarations first so calls may be forward or recursive. */
+    for (const BalAstNode *node = root->child; node; node = node->next) {
+        if (node->kind != BAL_N_FUNCTION) continue;
+        const BalAstNode *name = node->child;
+        const BalAstNode *params = name ? name->next : NULL;
+        const BalAstNode *body = params ? params->next : NULL;
+        if (!name || name->kind != BAL_N_IDENTIFIER || !params ||
+            params->kind != BAL_N_PARAMETERS || !body || body->kind != BAL_N_BLOCK || body->next)
+            return compile_error(error, "malformed function declaration");
+        if (compiled_function_count >= BAL_BC_MAX_FUNCTIONS)
+            return compile_error(error, "bytecode function limit exceeded");
+        for (size_t i = 0; i < compiled_function_count; ++i)
+            if (same_name(compiled_function_names[i], name->token))
+                return compile_error(error, "duplicate function declaration");
+        size_t arity = 0;
+        for (const BalAstNode *param = params->child; param; param = param->next) {
+            if (param->kind != BAL_N_IDENTIFIER) return compile_error(error, "invalid function parameter");
+            for (const BalAstNode *prior = params->child; prior != param; prior = prior->next)
+                if (same_name(prior->token, param->token)) return compile_error(error, "duplicate function parameter");
+            arity++;
+        }
+        compiled_functions[compiled_function_count] = node;
+        compiled_function_names[compiled_function_count] = name->token;
+        compiled_function_arities[compiled_function_count] = arity;
+        compiled_function_count++;
+    }
+
+    /* Main-program local zero captures the most recent show result. */
+    locals.base = 1;
+    if (!emit_statements(root->child, program, &locals, error)) return 0;
+    for (size_t i = 0; i < program->instruction_count; ++i)
+        if (program->instructions[i].opcode == BAL_BC_STORE_LOCAL &&
+            program->instructions[i].operand == 0) saw_show = 1;
+    if (!saw_show) return compile_error(error, "program must contain at least one show statement");
+    program->local_count = locals.count + 1;
+    if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, 0) ||
+        !bal_bytecode_emit(program, BAL_BC_RETURN, 0))
+        return compile_error(error, "bytecode instruction limit exceeded");
+    program->main_end = program->instruction_count;
+
+    /* Emit each function into its own verified code region and local frame. */
+    for (size_t i = 0; i < compiled_function_count; ++i) {
+        const BalAstNode *function = compiled_functions[i];
+        const BalAstNode *params = function->child->next;
+        const BalAstNode *body = params->next;
+        LocalTable function_locals = {0};
+        function_locals.base = 0;
+        for (const BalAstNode *param = params->child; param; param = param->next)
+            if (add_local(&function_locals, param->token) < 0)
+                return compile_error(error, "function parameter limit exceeded");
+        size_t entry = program->instruction_count;
+        if (!emit_statements(body->child, program, &function_locals, error)) return 0;
+        int zero = bal_bytecode_add_constant(program, 0.0);
+        if (zero < 0 || !bal_bytecode_emit(program, BAL_BC_CONSTANT, zero) ||
+            !bal_bytecode_emit(program, BAL_BC_RETURN, 0))
+            return compile_error(error, "bytecode instruction or constant limit exceeded");
+        if (bal_bytecode_add_function(program, entry, program->instruction_count,
+                                      compiled_function_arities[i], function_locals.count) < 0)
+            return compile_error(error, "bytecode function metadata limit exceeded");
+    }
+
+    char verify_error[128];
+    if (!bal_bytecode_verify(program, verify_error, sizeof(verify_error)))
+        return compile_error(error, verify_error);
+    return 1;
 }

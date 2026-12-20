@@ -3,6 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 
+typedef struct {
+    size_t return_ip;
+    size_t stack_base;
+    size_t function_index;
+    double locals[BAL_BC_MAX_LOCALS];
+} BalVmFrame;
+
 void bal_bytecode_init(BalBytecode *program) {
     if (program) memset(program, 0, sizeof(*program));
 }
@@ -16,9 +23,18 @@ int bal_bytecode_add_constant(BalBytecode *program, double value) {
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
     if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_RETURN) return 0;
-    program->instructions[program->instruction_count++] =
-        (BalInstruction){opcode, operand};
+    program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
+}
+
+int bal_bytecode_add_function(BalBytecode *program, size_t entry, size_t end,
+                              size_t arity, size_t local_count) {
+    if (!program || program->function_count >= BAL_BC_MAX_FUNCTIONS ||
+        arity > local_count || local_count > BAL_BC_MAX_LOCALS ||
+        entry >= end || end > BAL_BC_MAX_INSTRUCTIONS) return -1;
+    size_t index = program->function_count++;
+    program->functions[index] = (BalBytecodeFunction){entry, end, local_count, arity};
+    return (int)index;
 }
 
 const char *bal_opcode_name(BalOpcode opcode) {
@@ -39,6 +55,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_GREATER_EQUAL: return "GREATER_EQUAL";
         case BAL_BC_JUMP: return "JUMP";
         case BAL_BC_JUMP_IF_FALSE: return "JUMP_IF_FALSE";
+        case BAL_BC_CALL: return "CALL";
         case BAL_BC_RETURN: return "RETURN";
         default: return "UNKNOWN";
     }
@@ -49,72 +66,141 @@ static int set_error(char *error, size_t error_size, const char *message) {
     return 0;
 }
 
-int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_size) {
+static int verify_region(const BalBytecode *program, size_t start, size_t end,
+                         size_t local_count, char *error, size_t error_size) {
     int depth[BAL_BC_MAX_INSTRUCTIONS];
     size_t queue[BAL_BC_MAX_INSTRUCTIONS * 2];
     size_t head = 0, tail = 0;
     int saw_return = 0;
+    if (start >= end || end > program->instruction_count)
+        return set_error(error, error_size, "invalid bytecode region");
+    for (size_t i = 0; i < BAL_BC_MAX_INSTRUCTIONS; ++i) depth[i] = -1;
+    depth[start] = 0;
+    queue[tail++] = start;
+
+    while (head < tail) {
+        size_t ip = queue[head++];
+        BalInstruction in = program->instructions[ip];
+        int next = depth[ip], conditional = 0, jump = 0;
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_RETURN)
+            return set_error(error, error_size, "invalid opcode");
+        switch (in.opcode) {
+            case BAL_BC_CONSTANT:
+                if (in.operand < 0 || (size_t)in.operand >= program->constant_count)
+                    return set_error(error, error_size, "constant index out of range");
+                next++;
+                break;
+            case BAL_BC_LOAD_LOCAL:
+                if (in.operand < 0 || (size_t)in.operand >= local_count)
+                    return set_error(error, error_size, "local index out of range");
+                next++;
+                break;
+            case BAL_BC_STORE_LOCAL:
+                if (in.operand < 0 || (size_t)in.operand >= local_count)
+                    return set_error(error, error_size, "local index out of range");
+                if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
+                next--;
+                break;
+            case BAL_BC_NEGATE:
+                if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
+                break;
+            case BAL_BC_ADD: case BAL_BC_SUBTRACT: case BAL_BC_MULTIPLY: case BAL_BC_DIVIDE:
+            case BAL_BC_EQUAL: case BAL_BC_NOT_EQUAL: case BAL_BC_LESS: case BAL_BC_LESS_EQUAL:
+            case BAL_BC_GREATER: case BAL_BC_GREATER_EQUAL:
+                if (depth[ip] < 2) return set_error(error, error_size, "operand stack underflow");
+                next--;
+                break;
+            case BAL_BC_CALL: {
+                if (in.operand < 0 || (size_t)in.operand >= program->function_count)
+                    return set_error(error, error_size, "function index out of range");
+                size_t arity = program->functions[in.operand].arity;
+                if ((size_t)depth[ip] < arity)
+                    return set_error(error, error_size, "operand stack underflow");
+                next += 1 - (int)arity;
+                break;
+            }
+            case BAL_BC_JUMP:
+                jump = 1;
+                break;
+            case BAL_BC_JUMP_IF_FALSE:
+                if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
+                next--;
+                conditional = 1;
+                break;
+            case BAL_BC_RETURN:
+                if (depth[ip] != 1)
+                    return set_error(error, error_size, "RETURN requires exactly one stack value");
+                saw_return = 1;
+                continue;
+            default:
+                return set_error(error, error_size, "invalid opcode");
+        }
+        if (next > BAL_BC_MAX_STACK) return set_error(error, error_size, "operand stack overflow");
+        if (jump || conditional) {
+            if (in.operand < 0 || (size_t)in.operand < start || (size_t)in.operand >= end)
+                return set_error(error, error_size, "jump target out of bytecode region");
+            size_t target = (size_t)in.operand;
+            if (depth[target] < 0) {
+                depth[target] = next;
+                if (tail >= sizeof(queue) / sizeof(queue[0]))
+                    return set_error(error, error_size, "control-flow graph too complex");
+                queue[tail++] = target;
+            } else if (depth[target] != next) {
+                return set_error(error, error_size, "inconsistent stack depth at jump target");
+            }
+        }
+        if (!jump) {
+            if (ip + 1 >= end) return set_error(error, error_size, "program path falls off end");
+            if (depth[ip + 1] < 0) {
+                depth[ip + 1] = next;
+                if (tail >= sizeof(queue) / sizeof(queue[0]))
+                    return set_error(error, error_size, "control-flow graph too complex");
+                queue[tail++] = ip + 1;
+            } else if (depth[ip + 1] != next) {
+                return set_error(error, error_size, "inconsistent stack depth at instruction");
+            }
+        }
+    }
+    return saw_return ? 1 : set_error(error, error_size, "program has no reachable RETURN");
+}
+
+int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_size) {
+    size_t main_end;
     if (error && error_size) error[0] = '\0';
     if (!program) return set_error(error, error_size, "null bytecode program");
     if (!program->instruction_count) return set_error(error, error_size, "empty bytecode program");
-    if (program->instruction_count > BAL_BC_MAX_INSTRUCTIONS) return set_error(error, error_size, "instruction count exceeds limit");
-    if (program->constant_count > BAL_BC_MAX_CONSTANTS) return set_error(error, error_size, "constant count exceeds limit");
-    if (program->local_count > BAL_BC_MAX_LOCALS) return set_error(error, error_size, "local count exceeds limit");
-    for (size_t i=0;i<BAL_BC_MAX_INSTRUCTIONS;i++) depth[i]=-1;
-    depth[0]=0; queue[tail++]=0;
-    while(head<tail) {
-        size_t ip=queue[head++];
-        BalInstruction in=program->instructions[ip];
-        int d=depth[ip], next=d;
-        int conditional=0, jump=0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_RETURN)
-            return set_error(error,error_size,"invalid opcode");
-        switch(in.opcode) {
-            case BAL_BC_CONSTANT:
-                if(in.operand<0||(size_t)in.operand>=program->constant_count) return set_error(error,error_size,"constant index out of range");
-                next++; break;
-            case BAL_BC_LOAD_LOCAL:
-                if(in.operand<0||(size_t)in.operand>=program->local_count) return set_error(error,error_size,"local index out of range");
-                next++; break;
-            case BAL_BC_STORE_LOCAL:
-                if(in.operand<0||(size_t)in.operand>=program->local_count) return set_error(error,error_size,"local index out of range");
-                if(d<1) return set_error(error,error_size,"operand stack underflow");
-                next--;
-                break;
-            case BAL_BC_NEGATE: if(d<1) return set_error(error,error_size,"operand stack underflow"); break;
-            case BAL_BC_ADD: case BAL_BC_SUBTRACT: case BAL_BC_MULTIPLY: case BAL_BC_DIVIDE:
-            case BAL_BC_EQUAL: case BAL_BC_NOT_EQUAL: case BAL_BC_LESS: case BAL_BC_LESS_EQUAL: case BAL_BC_GREATER: case BAL_BC_GREATER_EQUAL:
-                if(d<2) return set_error(error,error_size,"operand stack underflow");
-                next--;
-                break;
-            case BAL_BC_JUMP: jump=1; break;
-            case BAL_BC_JUMP_IF_FALSE: if(d<1) return set_error(error,error_size,"operand stack underflow"); next--; conditional=1; break;
-            case BAL_BC_RETURN:
-                if(d!=1) return set_error(error,error_size,"RETURN requires exactly one stack value");
-                saw_return=1; continue;
-            default: return set_error(error,error_size,"invalid opcode");
-        }
-        if(next>BAL_BC_MAX_STACK) return set_error(error,error_size,"operand stack overflow");
-        if(jump||conditional) {
-            if(in.operand<0||(size_t)in.operand>=program->instruction_count) return set_error(error,error_size,"jump target out of range");
-            size_t target=(size_t)in.operand;
-            if(depth[target]<0) {depth[target]=next;if(tail>=sizeof(queue)/sizeof(queue[0])) return set_error(error,error_size,"control-flow graph too complex");queue[tail++]=target;}
-            else if(depth[target]!=next) return set_error(error,error_size,"inconsistent stack depth at jump target");
-        }
-        if(!jump) {
-            if(ip+1>=program->instruction_count) return set_error(error,error_size,"program path falls off end");
-            if(depth[ip+1]<0) {depth[ip+1]=next;if(tail>=sizeof(queue)/sizeof(queue[0])) return set_error(error,error_size,"control-flow graph too complex");queue[tail++]=ip+1;}
-            else if(depth[ip+1]!=next) return set_error(error,error_size,"inconsistent stack depth at instruction");
-        }
+    if (program->instruction_count > BAL_BC_MAX_INSTRUCTIONS)
+        return set_error(error, error_size, "instruction count exceeds limit");
+    if (program->constant_count > BAL_BC_MAX_CONSTANTS)
+        return set_error(error, error_size, "constant count exceeds limit");
+    if (program->local_count > BAL_BC_MAX_LOCALS)
+        return set_error(error, error_size, "local count exceeds limit");
+    if (program->function_count > BAL_BC_MAX_FUNCTIONS)
+        return set_error(error, error_size, "function count exceeds limit");
+    main_end = program->main_end ? program->main_end : program->instruction_count;
+    if (main_end > program->instruction_count)
+        return set_error(error, error_size, "main region out of range");
+    if (!verify_region(program, 0, main_end, program->local_count, error, error_size)) return 0;
+    size_t expected_entry = main_end;
+    for (size_t i = 0; i < program->function_count; ++i) {
+        const BalBytecodeFunction *fn = &program->functions[i];
+        if (fn->entry != expected_entry || fn->entry >= fn->end ||
+            fn->end > program->instruction_count || fn->arity > fn->local_count ||
+            fn->local_count > BAL_BC_MAX_LOCALS)
+            return set_error(error, error_size, "invalid function metadata");
+        if (!verify_region(program, fn->entry, fn->end, fn->local_count, error, error_size)) return 0;
+        expected_entry = fn->end;
     }
-    return saw_return ? 1 : set_error(error,error_size,"program has no reachable RETURN");
+    if (program->function_count && expected_entry != program->instruction_count)
+        return set_error(error, error_size, "unclaimed instructions after function regions");
+    return 1;
 }
 
 int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     double stack[BAL_BC_MAX_STACK];
-    double locals[BAL_BC_MAX_LOCALS] = {0};
-    size_t stack_count = 0;
-    size_t steps = 0;
+    BalVmFrame frames[BAL_BC_MAX_FRAMES];
+    size_t stack_count = 0, steps = 0, ip = 0, frame_count = 0;
+    size_t main_locals = program ? program->local_count : 0;
 
     if (result) {
         result->value = 0.0;
@@ -122,41 +208,50 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     }
     if (!program || !result) return 0;
     if (!bal_bytecode_verify(program, result->error, sizeof(result->error))) return 0;
+    memset(frames, 0, sizeof(frames));
+    frames[0].function_index = (size_t)-1;
 
-    for (size_t ip = 0; ip < program->instruction_count;) {
+    for (;;) {
         if (++steps > BAL_BC_MAX_STEPS) {
             snprintf(result->error, sizeof(result->error), "%s", "execution step limit exceeded");
             return 0;
         }
-        const BalInstruction instruction = program->instructions[ip];
+        if (ip >= program->instruction_count) {
+            snprintf(result->error, sizeof(result->error), "%s", "instruction pointer out of range");
+            return 0;
+        }
+        BalInstruction in = program->instructions[ip];
         double right, left;
-
-        switch (instruction.opcode) {
+        double *locals = frames[frame_count].locals;
+        size_t local_count = frame_count == 0 ? main_locals :
+            program->functions[frames[frame_count].function_index].local_count;
+        switch (in.opcode) {
             case BAL_BC_CONSTANT:
-                stack[stack_count++] = program->constants[instruction.operand];
+                stack[stack_count++] = program->constants[in.operand];
                 break;
-
             case BAL_BC_NEGATE:
                 stack[stack_count - 1] = -stack[stack_count - 1];
                 break;
-
             case BAL_BC_LOAD_LOCAL:
-                stack[stack_count++] = locals[instruction.operand];
+                if ((size_t)in.operand >= local_count) {
+                    snprintf(result->error, sizeof(result->error), "local index out of frame: %d", in.operand);
+                    return 0;
+                }
+                stack[stack_count++] = locals[in.operand];
                 break;
-
             case BAL_BC_STORE_LOCAL:
-                locals[instruction.operand] = stack[--stack_count];
+                if ((size_t)in.operand >= local_count) {
+                    snprintf(result->error, sizeof(result->error), "local index out of frame: %d", in.operand);
+                    return 0;
+                }
+                locals[in.operand] = stack[--stack_count];
                 break;
-
-            case BAL_BC_ADD:
-            case BAL_BC_SUBTRACT:
-            case BAL_BC_MULTIPLY:
-            case BAL_BC_DIVIDE:
+            case BAL_BC_ADD: case BAL_BC_SUBTRACT: case BAL_BC_MULTIPLY: case BAL_BC_DIVIDE:
                 right = stack[--stack_count];
                 left = stack[stack_count - 1];
-                if (instruction.opcode == BAL_BC_ADD) stack[stack_count - 1] = left + right;
-                else if (instruction.opcode == BAL_BC_SUBTRACT) stack[stack_count - 1] = left - right;
-                else if (instruction.opcode == BAL_BC_MULTIPLY) stack[stack_count - 1] = left * right;
+                if (in.opcode == BAL_BC_ADD) stack[stack_count - 1] = left + right;
+                else if (in.opcode == BAL_BC_SUBTRACT) stack[stack_count - 1] = left - right;
+                else if (in.opcode == BAL_BC_MULTIPLY) stack[stack_count - 1] = left * right;
                 else {
                     if (right == 0.0) {
                         snprintf(result->error, sizeof(result->error), "%s", "division by zero");
@@ -165,33 +260,70 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     stack[stack_count - 1] = left / right;
                 }
                 break;
-
             case BAL_BC_EQUAL: case BAL_BC_NOT_EQUAL: case BAL_BC_LESS:
             case BAL_BC_LESS_EQUAL: case BAL_BC_GREATER: case BAL_BC_GREATER_EQUAL:
-                right=stack[--stack_count]; left=stack[stack_count-1];
-                if(instruction.opcode==BAL_BC_EQUAL) stack[stack_count-1]=(left==right);
-                else if(instruction.opcode==BAL_BC_NOT_EQUAL) stack[stack_count-1]=(left!=right);
-                else if(instruction.opcode==BAL_BC_LESS) stack[stack_count-1]=(left<right);
-                else if(instruction.opcode==BAL_BC_LESS_EQUAL) stack[stack_count-1]=(left<=right);
-                else if(instruction.opcode==BAL_BC_GREATER) stack[stack_count-1]=(left>right);
-                else stack[stack_count-1]=(left>=right);
+                right = stack[--stack_count]; left = stack[stack_count - 1];
+                if (in.opcode == BAL_BC_EQUAL) stack[stack_count - 1] = (left == right);
+                else if (in.opcode == BAL_BC_NOT_EQUAL) stack[stack_count - 1] = (left != right);
+                else if (in.opcode == BAL_BC_LESS) stack[stack_count - 1] = (left < right);
+                else if (in.opcode == BAL_BC_LESS_EQUAL) stack[stack_count - 1] = (left <= right);
+                else if (in.opcode == BAL_BC_GREATER) stack[stack_count - 1] = (left > right);
+                else stack[stack_count - 1] = (left >= right);
                 break;
-            case BAL_BC_JUMP: ip=(size_t)instruction.operand; continue;
+            case BAL_BC_JUMP:
+                ip = (size_t)in.operand;
+                continue;
             case BAL_BC_JUMP_IF_FALSE:
-                if(stack[--stack_count]==0.0) {ip=(size_t)instruction.operand;continue;}
+                if (stack[--stack_count] == 0.0) {
+                    ip = (size_t)in.operand;
+                    continue;
+                }
                 break;
-            case BAL_BC_RETURN:
-                result->value = stack[0];
-                return 1;
-
+            case BAL_BC_CALL: {
+                const BalBytecodeFunction *fn = &program->functions[in.operand];
+                if (frame_count + 1 >= BAL_BC_MAX_FRAMES) {
+                    snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded");
+                    return 0;
+                }
+                if (stack_count < fn->arity) {
+                    snprintf(result->error, sizeof(result->error), "%s", "not enough call arguments");
+                    return 0;
+                }
+                size_t base = stack_count - fn->arity;
+                BalVmFrame *callee = &frames[frame_count + 1];
+                memset(callee, 0, sizeof(*callee));
+                callee->return_ip = ip + 1;
+                callee->stack_base = base;
+                callee->function_index = (size_t)in.operand;
+                for (size_t i = 0; i < fn->arity; ++i)
+                    callee->locals[i] = stack[base + i];
+                stack_count = base;
+                frame_count++;
+                ip = fn->entry;
+                continue;
+            }
+            case BAL_BC_RETURN: {
+                double returned = stack[--stack_count];
+                if (frame_count == 0) {
+                    result->value = returned;
+                    return 1;
+                }
+                size_t return_ip = frames[frame_count].return_ip;
+                size_t base = frames[frame_count].stack_base;
+                frame_count--;
+                stack_count = base;
+                if (stack_count >= BAL_BC_MAX_STACK) {
+                    snprintf(result->error, sizeof(result->error), "%s", "operand stack overflow");
+                    return 0;
+                }
+                stack[stack_count++] = returned;
+                ip = return_ip;
+                continue;
+            }
             default:
-                /* The verifier rejects this before execution. */
                 snprintf(result->error, sizeof(result->error), "%s", "invalid opcode");
                 return 0;
         }
         ip++;
     }
-
-    snprintf(result->error, sizeof(result->error), "%s", "program ended without RETURN");
-    return 0;
 }

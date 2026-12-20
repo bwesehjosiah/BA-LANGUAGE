@@ -89,10 +89,70 @@ static int test_errors(void) {
     return 0;
 }
 
+static int test_function_call_frame(void) {
+    BalBytecode program;
+    BalVmResult result;
+    bal_bytecode_init(&program);
+    int seven = bal_bytecode_add_constant(&program, 7.0);
+    int two = bal_bytecode_add_constant(&program, 2.0);
+    CHECK(seven == 0 && two == 1, "function constants");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_CONSTANT, seven), "push function argument");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_CALL, 0), "call function zero");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_RETURN, 0), "return main result");
+    program.main_end = program.instruction_count;
+    CHECK(bal_bytecode_emit(&program, BAL_BC_LOAD_LOCAL, 0), "load function parameter");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_CONSTANT, two), "push function multiplier");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_MULTIPLY, 0), "multiply function value");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_RETURN, 0), "return function result");
+    CHECK(bal_bytecode_add_function(&program, 3, 7, 1, 1) == 0, "register function metadata");
+    CHECK(bal_vm_execute(&program, &result), "execute function call");
+    CHECK(fabs(result.value - 14.0) < 1e-12, "function call returns 14");
+    return 0;
+}
+
+static int test_call_frame_limit(void) {
+    BalBytecode program;
+    BalVmResult result;
+    bal_bytecode_init(&program);
+    int one = bal_bytecode_add_constant(&program, 1.0);
+    CHECK(one == 0, "recursion seed constant");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_CONSTANT, one), "push recursion argument");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_CALL, 0), "enter recursive function");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_RETURN, 0), "return recursive result");
+    program.main_end = program.instruction_count;
+    CHECK(bal_bytecode_emit(&program, BAL_BC_LOAD_LOCAL, 0), "load recursive argument");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_CALL, 0), "recursive call instruction");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_RETURN, 0), "recursive return");
+    CHECK(bal_bytecode_add_function(&program, 3, 6, 1, 1) == 0, "register recursive function");
+    CHECK(!bal_vm_execute(&program, &result), "recursion must stop at frame limit");
+    CHECK(strcmp(result.error, "call frame limit exceeded") == 0, "call frame limit message");
+    return 0;
+}
+
+static int test_bad_function_metadata(void) {
+    BalBytecode program;
+    char error[128];
+    bal_bytecode_init(&program);
+    (void)bal_bytecode_add_constant(&program, 1.0);
+    CHECK(bal_bytecode_emit(&program, BAL_BC_CONSTANT, 0), "emit main constant");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_RETURN, 0), "emit main return");
+    program.main_end = 2;
+    CHECK(bal_bytecode_emit(&program, BAL_BC_CONSTANT, 0), "emit function constant");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_RETURN, 0), "emit function return");
+    CHECK(bal_bytecode_add_function(&program, 2, 4, 0, 0) == 0, "register zero-arg function");
+    program.functions[0].end = 99;
+    CHECK(!bal_bytecode_verify(&program, error, sizeof(error)), "reject invalid function end");
+    CHECK(strcmp(error, "invalid function metadata") == 0, "invalid function metadata message");
+    return 0;
+}
+
 int main(void) {
     CHECK(test_arithmetic() == 0, "arithmetic suite");
     CHECK(test_negation_and_addition() == 0, "unary suite");
     CHECK(test_errors() == 0, "error suite");
+    CHECK(test_function_call_frame() == 0, "function call-frame suite");
+    CHECK(test_bad_function_metadata() == 0, "function metadata suite");
+    CHECK(test_call_frame_limit() == 0, "call frame limit suite");
     puts("BAL bytecode VM foundation tests passed.");
     return 0;
 }
