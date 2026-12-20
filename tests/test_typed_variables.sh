@@ -17,6 +17,7 @@ class Person {
     let age = 20
 }
 let profile: object = Person()
+let typed_profile: Person = Person()
 let heading: Direction = Direction.NORTH
 let callback: function = remember count = 0 { count = count + 1 }
 show(age)
@@ -24,6 +25,7 @@ show(name)
 show(type_of(scores))
 show(type_of(settings))
 show(type_of(profile))
+show(type_of(typed_profile))
 show(heading)
 show(type_of(callback))
 age = 22
@@ -34,7 +36,7 @@ printf '%s\n' "$out" | grep -qx '21'
 printf '%s\n' "$out" | grep -qx 'Josiah'
 printf '%s\n' "$out" | grep -qx 'array'
 printf '%s\n' "$out" | grep -qx 'map'
-printf '%s\n' "$out" | grep -qx 'object'
+[ "$(printf '%s\n' "$out" | grep -cx 'object')" -eq 2 ]
 printf '%s\n' "$out" | grep -qx 'Direction.NORTH'
 printf '%s\n' "$out" | grep -qx 'function'
 printf '%s\n' "$out" | grep -qx '22'

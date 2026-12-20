@@ -8,6 +8,7 @@ typedef struct {
     BalToken names[BAL_BC_MAX_LOCALS];
     size_t count;
     size_t base;
+    char declared_types[BAL_BC_MAX_LOCALS][100];
 } LocalTable;
 
 static const BalAstNode *compiled_functions[BAL_BC_MAX_FUNCTIONS];
@@ -140,6 +141,15 @@ static int find_local(const LocalTable *locals, BalToken name) {
     for (size_t i = 0; i < locals->count; ++i)
         if (same_name(locals->names[i], name)) return (int)i + (int)locals->base;
     return -1;
+}
+
+static int is_class_type_name(const char *type) {
+    if (!type || !type[0]) return 0;
+    size_t length = strlen(type);
+    for (size_t i = 0; i < compiled_class_count; ++i)
+        if (compiled_class_names[i].start && compiled_class_names[i].length == length &&
+            memcmp(compiled_class_names[i].start, type, length) == 0) return 1;
+    return 0;
 }
 
 static int add_local(LocalTable *locals, BalToken name) {
@@ -658,13 +668,23 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
                            LocalTable *locals, BalBytecodeCompileError *error) {
     for (; statement; statement=statement->next) {
         if(statement->kind==BAL_N_LET) {
-            if (statement->declared_type[0])
-                return compile_error(error, "typed variable declarations currently use the AST runtime");
+            if (statement->declared_type[0] && is_class_type_name(statement->declared_type))
+                return compile_error(error, "class-specific typed variables currently use the AST runtime");
             const BalAstNode *name=statement->child, *value=name?name->next:NULL;
             if(!name||name->kind!=BAL_N_IDENTIFIER||!value||value->next) return compile_error(error,"malformed variable declaration");
             int slot=add_local(locals,name->token);
             if(slot<0) return compile_error(error,"duplicate variable or local limit exceeded");
-            if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
+            if (statement->declared_type[0]) {
+                size_t local_index = (size_t)slot - locals->base;
+                snprintf(locals->declared_types[local_index], sizeof(locals->declared_types[local_index]), "%s", statement->declared_type);
+            }
+            if(!emit_expression(value,program,locals,error)) return 0;
+            if (statement->declared_type[0]) {
+                int type_index = bal_bytecode_add_string(program, statement->declared_type);
+                if (type_index < 0 || !bal_bytecode_emit(program, BAL_BC_CHECK_TYPE, type_index))
+                    return compile_error(error, "typed variable check emission failed");
+            }
+            if(!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
                 return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
         } else if (statement->kind == BAL_N_MEMBER_ASSIGN) {
             const BalAstNode *target = statement->child;
@@ -706,7 +726,16 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             /* Friendly assignment creates a local on first use, then updates it. */
             if(slot<0) slot=add_local(locals,statement->token);
             if(slot<0) return compile_error(error,"bytecode local limit exceeded");
-            if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
+            if(!emit_expression(value,program,locals,error)) return 0;
+            if ((size_t)slot >= locals->base) {
+                size_t local_index = (size_t)slot - locals->base;
+                if (local_index < BAL_BC_MAX_LOCALS && locals->declared_types[local_index][0]) {
+                    int type_index = bal_bytecode_add_string(program, locals->declared_types[local_index]);
+                    if (type_index < 0 || !bal_bytecode_emit(program, BAL_BC_CHECK_TYPE, type_index))
+                        return compile_error(error, "typed assignment check emission failed");
+                }
+            }
+            if(!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
                 return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
         } else if (statement->kind == BAL_N_EXPRESSION) {
             if (!statement->child || statement->child->next ||

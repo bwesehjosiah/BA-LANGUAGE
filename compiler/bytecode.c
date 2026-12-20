@@ -88,7 +88,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_TYPE_OF) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_CHECK_TYPE) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -154,6 +154,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_PRINT: return "PRINT";
         case BAL_BC_ENUM_CONSTANT: return "ENUM_CONSTANT";
         case BAL_BC_TYPE_OF: return "TYPE_OF";
+        case BAL_BC_CHECK_TYPE: return "CHECK_TYPE";
         default: return "UNKNOWN";
     }
 }
@@ -179,13 +180,17 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_TYPE_OF)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_CHECK_TYPE)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
             case BAL_BC_ENUM_CONSTANT:
                 if (in.operand < 0 || (size_t)in.operand >= program->string_count) return set_error(error, error_size, "string constant index out of range");
                 next++;
+                break;
+            case BAL_BC_CHECK_TYPE:
+                if (in.operand < 0 || (size_t)in.operand >= program->string_count || depth[ip] < 1)
+                    return set_error(error, error_size, "invalid typed-value check");
                 break;
             case BAL_BC_CONSTANT:
                 if (in.operand < 0 || (size_t)in.operand >= program->constant_count)
@@ -522,6 +527,34 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 memcpy(stack[stack_count].string, program->strings[in.operand], BAL_BC_MAX_STRING);
                 stack_count++;
                 break;
+            case BAL_BC_CHECK_TYPE: {
+                if (!stack_count || in.operand < 0 || (size_t)in.operand >= program->string_count) {
+                    snprintf(result->error, sizeof(result->error), "%s", "invalid typed-value check"); goto vm_raise;
+                }
+                const char *expected = program->strings[in.operand];
+                BalVmValue *value = &stack[stack_count - 1];
+                int matches = (strcmp(expected, "number") == 0 && value->type == BAL_VM_NUMBER) ||
+                    (strcmp(expected, "string") == 0 && value->type == BAL_VM_STRING) ||
+                    (strcmp(expected, "array") == 0 && value->type == BAL_VM_ARRAY) ||
+                    (strcmp(expected, "map") == 0 && value->type == BAL_VM_MAP) ||
+                    (strcmp(expected, "object") == 0 && value->type == BAL_VM_OBJECT) ||
+                    (strcmp(expected, "enum") == 0 && value->type == BAL_VM_ENUM) ||
+                    (strcmp(expected, "function") == 0 && value->type == BAL_VM_CLOSURE);
+                if (!matches && value->type == BAL_VM_ENUM) {
+                    size_t n = strlen(expected);
+                    matches = strncmp(value->string, expected, n) == 0 && value->string[n] == '.';
+                }
+                if (!matches) {
+                    const char *received = value->type == BAL_VM_NUMBER ? "number" :
+                        value->type == BAL_VM_STRING ? "string" : value->type == BAL_VM_ARRAY ? "array" :
+                        value->type == BAL_VM_MAP ? "map" : value->type == BAL_VM_OBJECT ? "object" :
+                        value->type == BAL_VM_ENUM ? "enum" : value->type == BAL_VM_CLOSURE ? "function" : "unknown";
+                    snprintf(result->error, sizeof(result->error),
+                             "type error: value requires %s, received %s.", expected, received);
+                    goto vm_raise;
+                }
+                break;
+            }
             case BAL_BC_TYPE_OF: {
                 if (!stack_count) { snprintf(result->error, sizeof(result->error), "%s", "type_of stack underflow"); goto vm_raise; }
                 BalVmValue *value = &stack[stack_count - 1];

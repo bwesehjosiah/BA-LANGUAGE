@@ -73,11 +73,13 @@ small stateful-function feature, not yet a general lexical-closure system.
 
 ### Bytecode execution parity
 
-Optional local type annotations are runtime-checked in the AST runtime. Supported
+Optional local type annotations are runtime-checked in the AST runtime and, for
+supported types, in the bytecode VM. Supported
 built-in type names are `number`, `string`, `array`, `map`, `object`, `enum`, and
 `function`; a declared enum name checks that specific enum. Initializers and
-subsequent assignments are validated. Typed declarations deliberately trigger
-AST fallback in the CLI while equivalent bytecode VM support is not yet implemented.
+subsequent assignments are validated. Built-in and enum annotations are checked
+by both the AST runtime and bytecode VM, including local variables inside functions.
+Class-specific object annotations are still handled by the AST runtime fallback.
 Function and method parameters may use the same annotations, and a function may
 annotate its return type after `)`. Calls validate argument values before the
 body runs; returned values are checked before the call completes. Typed function

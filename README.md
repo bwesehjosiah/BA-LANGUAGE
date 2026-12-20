@@ -70,9 +70,9 @@ let heading: Direction = Direction.NORTH
 
 Built-in annotation names are `number`, `string`, `array`, `map`, `object`,
 `enum`, and `function`. A declared enum name (such as `Direction`) checks the
-specific enum type. Initial values and later assignments are checked. Typed
-local declarations currently run through the AST runtime; the bytecode compiler
-intentionally selects the AST fallback for them.
+specific enum type. Initial values and later assignments are checked in both
+the AST runtime and bytecode VM for built-in types and enum types. Typed class-specific object
+annotations and typed function signatures still use the AST runtime fallback.
 Functions and methods can also annotate parameters and return values:
 
 ```bal
