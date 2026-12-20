@@ -14,3 +14,6 @@ bal
 # Build directories
 build/
 dist/
+
+# Node dependencies for editor tooling
+node_modules/

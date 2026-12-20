@@ -1,3 +1,10 @@
-# BA LANGUAGE Support
+# BA LANGUAGE Support 0.2.0
 
-A lightweight Visual Studio Code extension for `.bal` files. It currently provides language recognition, TextMate syntax highlighting, `#` line comments, bracket matching/auto-closing, indentation rules, and BAL code snippets. It does not yet provide semantic autocomplete, a debugger, or a language server.
+A Visual Studio Code extension for `.bal` files. Features include:
+
+- BAL syntax highlighting, comments, brackets and snippets.
+- Autocomplete for BAL keywords and built-in functions.
+- A bundled Node.js language server with live checks for unmatched delimiters and unterminated quoted strings.
+- Command Palette action: **BAL: Restart Language Server**.
+
+The current diagnostics are lightweight editor checks, not compiler-backed parsing or semantic type checking. Go-to-definition, debugging and refactoring are not implemented yet.

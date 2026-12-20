@@ -1,8 +1,8 @@
 {
   "name": "ba-language-support",
   "displayName": "BA LANGUAGE Support",
-  "description": "Syntax highlighting, snippets and language configuration for BA LANGUAGE (.bal).",
-  "version": "0.1.0",
+  "description": "BA LANGUAGE support with syntax highlighting, snippets, autocomplete and live diagnostics.",
+  "version": "0.2.0",
   "publisher": "boiachiver",
   "engines": {
     "vscode": "^1.80.0"
@@ -44,16 +44,37 @@
         "language": "bal",
         "path": "./snippets/bal.json"
       }
+    ],
+    "commands": [
+      {
+        "command": "bal.restartLanguageServer",
+        "title": "BAL: Restart Language Server"
+      }
     ]
   },
   "repository": {
     "type": "git",
     "url": "https://github.com/bwesehjosiah/BA-LANGUAGE.git"
   },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:bal"
+  ],
+  "scripts": {
+    "vscode:prepublish": "node --check server.js && node --check extension.js"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1",
+    "vscode-languageserver": "^9.0.1",
+    "vscode-languageserver-textdocument": "^1.0.16"
+  },
   "files": [
     "language-configuration.json",
     "syntaxes/**",
     "snippets/**",
-    "README.md"
+    "README.md",
+    "extension.js",
+    "server.js",
+    "node_modules/**"
   ]
 }
