@@ -22,8 +22,68 @@ static const BalAstNode *compiled_classes[BAL_BC_MAX_FUNCTIONS];
 static BalToken compiled_class_names[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_class_count;
 static const BalAstNode *compiled_program_root;
+static int compile_error(BalBytecodeCompileError *error, const char *message);
 static char repeat_local_names[BAL_BC_MAX_LOCALS][40];
 static size_t repeat_local_name_count;
+#define BAL_BC_MAX_LOOP_DEPTH 64
+#define BAL_BC_MAX_LOOP_JUMPS 128
+typedef struct {
+    size_t start;
+    size_t continue_target;
+    size_t breaks[BAL_BC_MAX_LOOP_JUMPS];
+    size_t break_count;
+    size_t continues[BAL_BC_MAX_LOOP_JUMPS];
+    size_t continue_count;
+    int continue_target_known;
+} BytecodeLoop;
+static BytecodeLoop loop_stack[BAL_BC_MAX_LOOP_DEPTH];
+static size_t loop_depth;
+
+static int loop_push(size_t start, int target_known, size_t target,
+                     BalBytecodeCompileError *error) {
+    if (loop_depth >= BAL_BC_MAX_LOOP_DEPTH)
+        return compile_error(error, "bytecode loop nesting limit exceeded");
+    BytecodeLoop *loop = &loop_stack[loop_depth++];
+    memset(loop, 0, sizeof(*loop));
+    loop->start = start;
+    loop->continue_target_known = target_known;
+    loop->continue_target = target;
+    return 1;
+}
+
+static int loop_emit_break(BalBytecode *program, BalBytecodeCompileError *error) {
+    if (!loop_depth) return compile_error(error, "break is only valid inside a loop");
+    BytecodeLoop *loop = &loop_stack[loop_depth - 1];
+    if (loop->break_count >= BAL_BC_MAX_LOOP_JUMPS)
+        return compile_error(error, "too many break statements in one loop");
+    loop->breaks[loop->break_count] = program->instruction_count;
+    loop->break_count++;
+    return bal_bytecode_emit(program, BAL_BC_JUMP, 0) ||
+           compile_error(error, "break instruction emission failed");
+}
+
+static int loop_emit_continue(BalBytecode *program, BalBytecodeCompileError *error) {
+    if (!loop_depth) return compile_error(error, "continue is only valid inside a loop");
+    BytecodeLoop *loop = &loop_stack[loop_depth - 1];
+    if (loop->continue_target_known)
+        return bal_bytecode_emit(program, BAL_BC_JUMP, (int)loop->continue_target) ||
+               compile_error(error, "continue instruction emission failed");
+    if (loop->continue_count >= BAL_BC_MAX_LOOP_JUMPS)
+        return compile_error(error, "too many continue statements in one loop");
+    loop->continues[loop->continue_count] = program->instruction_count;
+    loop->continue_count++;
+    return bal_bytecode_emit(program, BAL_BC_JUMP, 0) ||
+           compile_error(error, "continue instruction emission failed");
+}
+
+static void loop_pop_and_patch(BalBytecode *program, size_t continue_target,
+                               size_t break_target) {
+    BytecodeLoop loop = loop_stack[--loop_depth];
+    for (size_t i = 0; i < loop.continue_count; ++i)
+        program->instructions[loop.continues[i]].operand = (int)continue_target;
+    for (size_t i = 0; i < loop.break_count; ++i)
+        program->instructions[loop.breaks[i]].operand = (int)break_target;
+}
 
 static int compile_error(BalBytecodeCompileError *error, const char *message) {
     if (error) snprintf(error->message, sizeof(error->message), "%s", message);
@@ -580,14 +640,17 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
                 return compile_error(error, "repeat loop condition emission failed");
             size_t exit_jump = program->instruction_count;
             if (!bal_bytecode_emit(program, BAL_BC_JUMP_IF_FALSE, 0) ||
-                !emit_statements(body->child, program, locals, error) ||
-                !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, counter_slot) ||
+                !loop_push(loop_start, 0, 0, error) ||
+                !emit_statements(body->child, program, locals, error)) return 0;
+            size_t continue_target = program->instruction_count;
+            if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, counter_slot) ||
                 !bal_bytecode_emit(program, BAL_BC_CONSTANT, one) ||
                 !bal_bytecode_emit(program, BAL_BC_SUBTRACT, 0) ||
                 !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, counter_slot) ||
                 !bal_bytecode_emit(program, BAL_BC_JUMP, (int)loop_start))
                 return error && error->message[0] ? 0 : compile_error(error, "repeat loop body emission failed");
             program->instructions[exit_jump].operand = (int)program->instruction_count;
+            loop_pop_and_patch(program, continue_target, program->instruction_count);
         } else if(statement->kind==BAL_N_WHILE) {
             const BalAstNode *condition=statement->child;
             const BalAstNode *body=condition?condition->next:NULL;
@@ -595,10 +658,18 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             size_t loop_start=program->instruction_count;
             if(!emit_expression(condition,program,locals,error)) return 0;
             size_t exit_jump=program->instruction_count;
-            if(!bal_bytecode_emit(program,BAL_BC_JUMP_IF_FALSE,0)) return compile_error(error,"bytecode instruction limit exceeded");
+            if(!bal_bytecode_emit(program,BAL_BC_JUMP_IF_FALSE,0) ||
+               !loop_push(loop_start, 1, loop_start, error)) return compile_error(error,"bytecode loop setup failed");
             if(!emit_statements(body->child,program,locals,error)) return 0;
             if(!bal_bytecode_emit(program,BAL_BC_JUMP,(int)loop_start)) return compile_error(error,"bytecode instruction limit exceeded");
             program->instructions[exit_jump].operand=(int)program->instruction_count;
+            loop_pop_and_patch(program, loop_start, program->instruction_count);
+        } else if (statement->kind == BAL_N_BREAK) {
+            if (statement->child) return compile_error(error, "malformed break statement");
+            if (!loop_emit_break(program, error)) return 0;
+        } else if (statement->kind == BAL_N_CONTINUE) {
+            if (statement->child) return compile_error(error, "malformed continue statement");
+            if (!loop_emit_continue(program, error)) return 0;
         } else if (statement->kind == BAL_N_FUNCTION) {
             if (!locals->base)
                 return compile_error(error, "nested functions and closures are not supported by the bytecode compiler yet");
@@ -620,6 +691,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
     bal_bytecode_init(program);
     compiled_function_count = 0;
     repeat_local_name_count = 0;
+    loop_depth = 0;
     compiled_program_root = root;
 
     /* Collect declarations first so calls may be forward or recursive. */
