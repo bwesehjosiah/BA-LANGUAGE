@@ -5,27 +5,56 @@
       "label": "BAL: Compile",
       "type": "process",
       "command": "clang",
-      "args": ["-std=c11", "-Wall", "-Wextra", "${workspaceFolder}/compiler/main.c", "-o", "${workspaceFolder}/bal"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "args": [
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "${workspaceFolder}/compiler/main.c",
+        "-o",
+        "${workspaceFolder}/bal"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
       "problemMatcher": "$gcc",
-      "group": "build"
+      "group": "build",
+      "windows": {
+        "args": [
+          "-std=c11",
+          "-Wall",
+          "-Wextra",
+          "${workspaceFolder}/compiler/main.c",
+          "-o",
+          "${workspaceFolder}/bal.exe"
+        ]
+      }
     },
     {
       "label": "BAL: Run Current File",
       "type": "process",
       "command": "${workspaceFolder}/bal",
-      "args": ["${file}"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "args": [
+        "${file}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
       "dependsOn": "BAL: Compile",
       "dependsOrder": "sequence",
-      "problemMatcher": []
+      "problemMatcher": [],
+      "windows": {
+        "command": "${workspaceFolder}/bal.exe"
+      }
     },
     {
       "label": "BAL: Build and Run Current File",
       "dependsOn": "BAL: Run Current File",
       "dependsOrder": "sequence",
       "problemMatcher": [],
-      "group": { "kind": "build", "isDefault": true }
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
     }
   ]
 }

@@ -1,29 +1,51 @@
 # BA LANGUAGE support for Visual Studio Code
 
-This folder contains the first VS Code language extension for BA LANGUAGE (BAL): `.bal` file recognition, syntax highlighting, bracket/comment configuration, and snippets.
+This repository includes a lightweight VS Code extension for `.bal` files and workspace tasks for compiling/running BAL programs.
 
-## Install the extension
+## Android (Termux + code-server)
 
-1. Open this repository in VS Code.
-2. Open **Extensions** and choose **Install from VSIX** after packaging, or use the extension-development method below.
+The official code-server Termux package is available through TUR:
 
-### Run as an extension development project
+```sh
+pkg install tur-repo
+pkg install code-server
+```
 
-1. Open `editors/vscode/ba-language` as a folder in VS Code.
-2. Press `F5` to launch an Extension Development Host.
-3. Open a `.bal` file in that new window. The language mode should show **BA LANGUAGE**.
+From Termux, start the editor with the BAL repository open:
 
-### Package for installation
+```sh
+code-server --bind-addr 127.0.0.1:8080 ~/BA-LANGUAGE
+```
 
-Install Node.js and `@vscode/vsce`, then run from `editors/vscode/ba-language`:
+Open `http://127.0.0.1:8080` in the same phone's browser. The first run creates `~/.config/code-server/config.yaml`; use the password stored there to sign in. Keep Termux and the code-server process running while using the editor. Stop it with `Ctrl+C` in the terminal where it is running.
+
+Install the BAL extension from the packaged VSIX if it is not already installed:
+
+```sh
+code-server --install-extension ~/BA-LANGUAGE/editors/vscode/ba-language/ba-language-support-0.1.0.vsix
+```
+
+Open a `.bal` file and use **Terminal → Run Build Task** / `Ctrl+Shift+B` to build and run it. Clang must be installed (`pkg install clang`).
+
+## Windows, Linux or macOS (desktop VS Code)
+
+1. Install [Visual Studio Code](https://code.visualstudio.com/) and Clang (or another compatible C compiler named `clang`).
+2. Clone this repository and open the `BA-LANGUAGE` folder in VS Code.
+3. Install the BAL extension: open Extensions, choose **… → Install from VSIX...**, and select `editors/vscode/ba-language/ba-language-support-0.1.0.vsix`.
+4. Open any `.bal` file and press `Ctrl+Shift+B` (`Cmd+Shift+B` on macOS). Select **BAL: Build and Run Current File**.
+
+The workspace tasks compile `compiler/main.c` and run the active `.bal` file. On Windows the task writes `bal.exe`; on Linux, macOS and Termux it writes `bal`. The runtime's relative file paths use the repository root as the working directory.
+
+## Extension development
+
+Open `editors/vscode/ba-language` as a folder in VS Code and press `F5` to launch an Extension Development Host. Open a `.bal` file in that window to test the extension.
+
+## Package a new VSIX
+
+From `editors/vscode/ba-language` run:
 
 ```sh
 npx @vscode/vsce package
-code --install-extension ba-language-support-0.1.0.vsix
 ```
 
-## Run BAL programs
-
-Open the repository root as the VS Code workspace. Install Clang and make sure `clang` is on PATH. Open any `.bal` file and press `Ctrl+Shift+B` (or `Cmd+Shift+B` on macOS), then choose **BAL: Build and Run Current File** if prompted. The workspace task compiles `compiler/main.c` and runs the active `.bal` file.
-
-The runtime's relative file paths use the repository root as the working directory.
+The extension currently provides `.bal` file recognition, TextMate syntax highlighting, `#` line comments, bracket matching/auto-closing, indentation rules, and snippets. Semantic autocomplete, diagnostics, debugging, and a language server are not implemented yet.

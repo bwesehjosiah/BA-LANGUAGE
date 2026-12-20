@@ -6,6 +6,10 @@
 
 BAL has its own lexer, recursive-descent parser, AST runtime, .bal source format and growing standard library. The implementation is written in C; BAL programs are written in BAL.
 
+## Visual Studio Code
+
+BAL includes a VS Code extension for `.bal` files, syntax highlighting, snippets, and workspace build/run tasks. Install the packaged extension at `editors/vscode/ba-language/ba-language-support-0.1.0.vsix`, open this repository as the workspace, and press `Ctrl+Shift+B` to build and run the active BAL file. Android users can use code-server in Termux; see [the VS Code setup guide](editors/vscode/README.md).
+
 ## Build and run
 
 Requirements: Clang or GCC, a POSIX-compatible shell for tests, and Git.
