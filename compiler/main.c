@@ -13,6 +13,8 @@
 #include "lexer.c"
 #include "parser.c"
 #include "ast_runtime.c"
+#include "bytecode.c"
+#include "bytecode_compiler.c"
 
 #define MAX_VARS 200
 #define MAX_LINES 2000
@@ -779,8 +781,27 @@ void run_file(const char *filename) {
         bal_runtime_shutdown();
         return;
     }
-    /* Execute using the runtime initialized before source allocation. */
-    bal_file_exit_status = bal_execute_ast_session(ast) ? 0 : 1;
+    /* Prefer verified bytecode for supported scripts. A compile-time rejection
+       falls back to the mature AST runtime; errors after output never replay. */
+    BalBytecode bytecode;
+    BalBytecodeCompileError bytecode_error = {{0}};
+    bal_bytecode_init(&bytecode);
+    if (bal_bytecode_compile_program(ast, &bytecode, &bytecode_error)) {
+        BalVmResult vm_result = {0};
+        if (bal_vm_execute(&bytecode, &vm_result)) {
+            bal_file_exit_status = 0;
+        } else if (vm_result.output_count == 0) {
+            /* The VM has bounded temporary pools. If it fails before producing
+               observable output, retry with the AST runtime, which owns GC. */
+            bal_file_exit_status = bal_execute_ast_session(ast) ? 0 : 1;
+        } else {
+            fprintf(stderr, "BAL VM Runtime Error: %s\n",
+                    vm_result.error[0] ? vm_result.error : "execution failed");
+            bal_file_exit_status = 1;
+        }
+    } else {
+        bal_file_exit_status = bal_execute_ast_session(ast) ? 0 : 1;
+    }
     bal_ast_free(ast);
     bal_tokens_free(&tokens);
     free(source);

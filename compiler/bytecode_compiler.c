@@ -668,9 +668,12 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             } else return compile_error(error,"return is only supported inside bytecode functions");
         } else if(statement->kind==BAL_N_SHOW) {
             const BalAstNode *value=statement->child;
-            if (!locals->base) return compile_error(error,"show inside bytecode functions is not supported yet");
             if(!value||value->next) return compile_error(error,"malformed show statement");
-            if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,0))
+            if(!emit_expression(value,program,locals,error)) return 0;
+            if (locals->base && !bal_bytecode_emit(program, BAL_BC_DUP, 0))
+                return compile_error(error, "bytecode instruction limit exceeded");
+            if (!bal_bytecode_emit(program, BAL_BC_PRINT, 0) ||
+                (locals->base && !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, 0)))
                 return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
         } else if (statement->kind == BAL_N_TRY_CATCH) {
             const BalAstNode *try_block = statement->child;

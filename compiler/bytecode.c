@@ -23,6 +23,51 @@ typedef struct {
 typedef struct { size_t function_index; BalVmValue captured; } BalVmClosure;
 typedef struct { size_t target, stack_count, frame_count; int local_slot; } BalVmHandler;
 
+static void print_vm_value(const BalVmValue *value,
+                           const BalVmArray *arrays, size_t array_count,
+                           const BalVmMap *maps, size_t map_count,
+                           const BalVmObject *objects, size_t object_count,
+                           int depth) {
+    if (!value || depth > 8) { printf("..."); return; }
+    switch (value->type) {
+        case BAL_VM_NUMBER: printf("%g", value->number); break;
+        case BAL_VM_STRING: printf("%s", value->string); break;
+        case BAL_VM_ARRAY:
+            if (value->array_id < 0 || (size_t)value->array_id >= array_count) { printf("[]"); break; }
+            printf("[");
+            for (size_t i = 0; i < arrays[value->array_id].count; ++i) {
+                if (i) printf(", ");
+                print_vm_value(&arrays[value->array_id].items[i], arrays, array_count,
+                               maps, map_count, objects, object_count, depth + 1);
+            }
+            printf("]");
+            break;
+        case BAL_VM_MAP:
+            if (value->map_id < 0 || (size_t)value->map_id >= map_count) { printf("{}"); break; }
+            printf("{");
+            for (size_t i = 0; i < maps[value->map_id].count; ++i) {
+                if (i) printf(", ");
+                printf("%s: ", maps[value->map_id].items[i].key);
+                print_vm_value(&maps[value->map_id].items[i].value, arrays, array_count,
+                               maps, map_count, objects, object_count, depth + 1);
+            }
+            printf("}");
+            break;
+        case BAL_VM_OBJECT:
+            if (value->object_id < 0 || (size_t)value->object_id >= object_count) { printf("{}"); break; }
+            printf("{");
+            for (size_t i = 0; i < objects[value->object_id].count; ++i) {
+                if (i) printf(", ");
+                printf("%s: ", objects[value->object_id].properties[i].key);
+                print_vm_value(&objects[value->object_id].properties[i].value, arrays, array_count,
+                               maps, map_count, objects, object_count, depth + 1);
+            }
+            printf("}");
+            break;
+        case BAL_VM_CLOSURE: printf("<function>"); break;
+    }
+}
+
 void bal_bytecode_init(BalBytecode *program) {
     if (program) memset(program, 0, sizeof(*program));
 }
@@ -42,7 +87,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_TRY_END) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_PRINT) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -105,6 +150,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_CALL_CLOSURE: return "CALL_CLOSURE";
         case BAL_BC_TRY_BEGIN: return "TRY_BEGIN";
         case BAL_BC_TRY_END: return "TRY_END";
+        case BAL_BC_PRINT: return "PRINT";
         default: return "UNKNOWN";
     }
 }
@@ -130,7 +176,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_TRY_END)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_PRINT)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -174,6 +220,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
             case BAL_BC_RANGE_CHECK:
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
                 break;
+            case BAL_BC_PRINT:
             case BAL_BC_POP:
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
                 next--;
@@ -485,6 +532,17 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 stack_count++;
                 break;
             }
+            case BAL_BC_PRINT: {
+                if (!stack_count) { snprintf(result->error, sizeof(result->error), "%s", "PRINT stack underflow"); goto vm_raise; }
+                BalVmValue value = stack[--stack_count];
+                result->output_count++;
+                result->type = value.type;
+                if (value.type == BAL_VM_NUMBER) { result->value = value.number; printf("%g\n", value.number); }
+                else if (value.type == BAL_VM_STRING) { memcpy(result->string, value.string, sizeof(result->string)); printf("%s\n", value.string); }
+                else { print_vm_value(&value, arrays, array_count, maps, map_count,
+                                      objects, object_count, 0); printf("\n"); }
+                break;
+            }
             case BAL_BC_POP:
                 stack_count--;
                 break;
@@ -596,7 +654,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 int caller_class = frame_count == 0 || frames[frame_count].function_index == (size_t)-1 ? -1 : program->functions[frames[frame_count].function_index].owner_class;
                 if (in.opcode == BAL_BC_OBJECT_GET && instance->class_id >= 0) {
                     int denied = field_access_denied(program, instance->class_id, key.string, caller_class, instance->is_class_storage, 0);
-                    if (denied) { snprintf(result->error, sizeof(result->error), "%s property access denied: '%s'", denied == 1 ? "private" : "protected", key.string); goto vm_raise; }
+                    if (denied) { snprintf(result->error, sizeof(result->error), "%s %sproperty access denied: '%s'", denied == 1 ? "private" : "protected", instance->is_class_storage ? "static " : "", key.string); goto vm_raise; }
                 }
                 for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
                 if (instance->is_class_storage) {
@@ -710,13 +768,19 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
             }
             case BAL_BC_ARRAY_LENGTH: {
                 BalVmValue array_value = stack[stack_count - 1];
-                if (array_value.type != BAL_VM_ARRAY || array_value.array_id < 0 ||
-                    (size_t)array_value.array_id >= array_count) {
+                size_t length = 0;
+                if (array_value.type == BAL_VM_ARRAY && array_value.array_id >= 0 &&
+                    (size_t)array_value.array_id < array_count)
+                    length = arrays[array_value.array_id].count;
+                else if (array_value.type == BAL_VM_MAP && array_value.map_id >= 0 &&
+                         (size_t)array_value.map_id < map_count)
+                    length = maps[array_value.map_id].count;
+                else {
                     snprintf(result->error, sizeof(result->error), "%s", "length() requires a valid array");
                     goto vm_raise;
                 }
                 stack[stack_count - 1].type = BAL_VM_NUMBER;
-                stack[stack_count - 1].number = (double)arrays[array_value.array_id].count;
+                stack[stack_count - 1].number = (double)length;
                 break;
             }
             case BAL_BC_ARRAY_SET: {

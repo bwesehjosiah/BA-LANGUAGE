@@ -66,7 +66,8 @@ typedef enum {
     BAL_BC_MAKE_CLOSURE,
     BAL_BC_CALL_CLOSURE,
     BAL_BC_TRY_BEGIN,
-    BAL_BC_TRY_END
+    BAL_BC_TRY_END,
+    BAL_BC_PRINT
 } BalOpcode;
 
 typedef struct {
@@ -109,7 +110,7 @@ typedef struct {
 
 typedef enum { BAL_VM_NUMBER, BAL_VM_STRING, BAL_VM_ARRAY, BAL_VM_MAP, BAL_VM_OBJECT, BAL_VM_CLOSURE } BalVmValueType;
 typedef struct { BalVmValueType type; double number; int array_id; int map_id; int object_id; int closure_id; char string[BAL_BC_MAX_STRING]; } BalVmValue;
-typedef struct { double value; BalVmValueType type; char string[BAL_BC_MAX_STRING]; char error[128]; } BalVmResult;
+typedef struct { double value; BalVmValueType type; char string[BAL_BC_MAX_STRING]; char error[128]; size_t output_count; } BalVmResult;
 
 void bal_bytecode_init(BalBytecode *program);
 int bal_bytecode_add_constant(BalBytecode *program, double value);

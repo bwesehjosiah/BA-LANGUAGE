@@ -6,9 +6,7 @@
 
 BAL has its own lexer, recursive-descent parser, AST runtime, .bal source format and growing standard library. The implementation is written in C; BAL programs are written in BAL.
 
-The bytecode compiler can expand quoted-path imports at compile time, including nested and duplicate imports. This is compiler-level support only: the normal CLI still executes through the AST runtime. The bytecode VM also supports nested `try`/`catch` handlers for runtime errors, including errors propagated from called functions.
-
-A separate numeric bytecode VM prototype is now under development. The AST runtime remains the production execution path while bytecode verification, language-feature coverage and performance parity are built and tested. See [the VM design](docs/BYTECODE_VM_DESIGN.md) and [the benchmark guide](benchmarks/README.md).
+The normal CLI now compiles supported `.bal` scripts to verified bytecode and executes them on the BAL virtual machine. Scripts that use features outside the VM's supported subset automatically use the AST runtime instead. The interactive REPL remains on the AST runtime to preserve its persistent session behavior. The VM includes functions, loops, arrays, maps, classes, imports and nested `try`/`catch` for its supported subset; it is not yet a complete replacement for every AST runtime feature. See [the VM design](docs/BYTECODE_VM_DESIGN.md) and [the benchmark guide](benchmarks/README.md).
 
 ## Visual Studio Code
 
