@@ -14,17 +14,25 @@ BAL includes a VS Code extension for `.bal` files, syntax highlighting, snippets
 
 ### Android (Termux)
 
-Install BAL directly in Termux. The installer installs Clang and Git, downloads the source, builds the interpreter, and installs the `bal` command in Termux's executable path:
+Add the BA LANGUAGE APT repository once (no source clone or compiler needed):
 
 ~~~sh
-curl -fsSL https://raw.githubusercontent.com/bwesehjosiah/BA-LANGUAGE/main/scripts/install-termux.sh | bash
+curl -fsSL https://raw.githubusercontent.com/bwesehjosiah/BA-LANGUAGE/main/scripts/install-termux-repo.sh | bash
 ~~~
 
-Then run a BAL program:
+Then install BAL like any other Termux package:
 
 ~~~sh
-bal examples/hello_install.bal
+pkg install bal
 ~~~
+
+Run a BAL program from any folder:
+
+~~~sh
+bal hello.bal
+~~~
+
+The package repository currently targets 64-bit ARM Android (Termux `aarch64`).
 
 ### Windows, Linux and macOS
 
@@ -39,7 +47,7 @@ clang -std=c11 -O2 -Wall -Wextra compiler/main.c -o bal
 ./bal examples/hello_install.bal
 ~~~
 
-The release workflow builds desktop binaries when a `v*` tag is pushed. Android/Termux uses its native installer because Termux executables target Android's environment, not ordinary desktop Linux.
+The release workflow builds desktop binaries when a `v*` tag is pushed. The Termux package workflow builds an Android `aarch64` package and publishes it to the BA LANGUAGE APT repository when compiler/package files change.
 
 ## Language overview
 

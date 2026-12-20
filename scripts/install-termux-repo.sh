@@ -1,0 +1,12 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -euo pipefail
+if [[ -z "${PREFIX:-}" || ! -d "$PREFIX" ]] || ! command -v pkg >/dev/null 2>&1; then
+  echo "Run this installer inside Termux on Android." >&2
+  exit 1
+fi
+REPO_URL="https://bwesehjosiah.github.io/BA-LANGUAGE"
+SOURCE_FILE="$PREFIX/etc/apt/sources.list.d/ba-language.list"
+mkdir -p "$(dirname "$SOURCE_FILE")"
+printf 'deb [trusted=yes arch=aarch64] %s stable main\n' "$REPO_URL" > "$SOURCE_FILE"
+pkg update
+printf '\nBA LANGUAGE repository added. Install with: pkg install bal\n'

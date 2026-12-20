@@ -1,0 +1,70 @@
+name: Build and publish BAL for Termux
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'compiler/**'
+      - 'packaging/termux/**'
+      - 'scripts/build-termux-package.sh'
+      - 'scripts/create-termux-repo.sh'
+      - '.github/workflows/termux-package.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v3
+      - name: Install Android NDK
+        run: sdkmanager --install 'ndk;27.2.12479018'
+      - name: Build Android aarch64 interpreter
+        shell: bash
+        run: |
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          mkdir -p package-root/data/data/com.termux/files/usr/bin
+          "$CC" -std=c11 -O2 -Wall -Wextra compiler/main.c -o package-root/data/data/com.termux/files/usr/bin/bal
+          chmod 755 package-root/data/data/com.termux/files/usr/bin/bal
+          mkdir -p package-root/DEBIAN
+          VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          sed "s/^Version: .*/Version: $VERSION/" packaging/termux/control > package-root/DEBIAN/control
+          dpkg-deb --build --root-owner-group package-root "bal_${VERSION}_aarch64.deb"
+      - name: Prepare APT repository
+        shell: bash
+        run: |
+          mkdir -p repo/pool/main/b/bal repo/dists/stable/main/binary-aarch64
+          cp bal_*_aarch64.deb repo/pool/main/b/bal/
+          DEB="$(find repo/pool/main/b/bal -name '*.deb' -type f | sort | tail -1)"
+          INDEX=repo/dists/stable/main/binary-aarch64
+          {
+            for FIELD in Package Version Architecture Section Priority Depends Maintainer Description; do
+              VALUE="$(dpkg-deb -f "$DEB" "$FIELD" 2>/dev/null || true)"
+              if [[ -n "$VALUE" ]]; then printf '%s: %s\n' "$FIELD" "$VALUE"; fi
+            done
+            printf 'Filename: %s\n' "${DEB#repo/}"
+            printf 'Size: %s\n' "$(wc -c < "$DEB" | tr -d ' ')"
+            printf 'SHA256: %s\n\n' "$(sha256sum "$DEB" | cut -d' ' -f1)"
+          } > "$INDEX/Packages"
+          gzip -9 -c "$INDEX/Packages" > "$INDEX/Packages.gz"
+          cd repo
+          {
+            printf 'Origin: BA-LANGUAGE\nLabel: BA LANGUAGE\nSuite: stable\nCodename: stable\nArchitectures: aarch64\nComponents: main\nDescription: BA LANGUAGE Termux packages\nSHA256:\n'
+            for F in dists/stable/main/binary-aarch64/Packages dists/stable/main/binary-aarch64/Packages.gz; do
+              printf ' %s %s %s\n' "$(sha256sum "$F" | cut -d' ' -f1)" "$(wc -c < "$F" | tr -d ' ')" "$F"
+            done
+          } > dists/stable/Release
+          cat > index.html <<'HTML'
+          <!doctype html><html lang="en"><meta charset="utf-8"><title>BA LANGUAGE packages</title><h1>BA LANGUAGE Termux APT repository</h1><p>Install the repository setup script from the <a href="https://github.com/bwesehjosiah/BA-LANGUAGE">BA LANGUAGE project</a>, then run <code>pkg install bal</code>.</p></html>
+          HTML
+      - name: Publish GitHub Pages APT repository
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./repo
+          force_orphan: false
