@@ -165,7 +165,9 @@ show(keys(user))
 ~~~
 
 Typed arrays validate every initial element, indexed replacement, and appended value.
-Typed maps validate their initial entries and every value inserted with `set()`;
+Nested annotations such as `array<array<number>>` and
+`map<string, array<number>>` are checked recursively, including later mutations
+inside nested collections. Typed maps validate their initial entries and every value inserted with `set()`;
 map keys remain strings, so the supported key annotation is `string`. Collection
 type metadata is attached to the shared collection, so aliases keep the same checks.
 Current implementation safeguards include up to 256 map entries.

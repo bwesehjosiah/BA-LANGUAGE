@@ -254,3 +254,9 @@ declarations validate existing values, and `set()` validates every inserted or
 replaced value. BAL maps use string keys, so `string` is the supported map key
 type. Type metadata belongs to the collection storage, preserving checks through
 shared references and aliases. The regression suite is `tests/test_typed_arrays_maps.sh`.
+
+Nested collection annotations are supported recursively, including forms such as
+`array<array<number>>`, `array<map<string, number>>`, and
+`map<string, array<number>>`. Initialization checks descend through every nested
+collection, and type metadata is propagated to nested collections so later array
+appends/index writes and map `set()` calls remain checked even through aliases.

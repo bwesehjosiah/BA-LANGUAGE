@@ -13,32 +13,33 @@ static BalAstNode *node(BalNodeKind k,BalToken tok){BalAstNode*n=calloc(1,sizeof
 static void append(BalAstNode*p,BalAstNode*c){if(!p||!c)return;if(!p->child)p->child=c;else{BalAstNode*x=p->child;while(x->next)x=x->next;x->next=c;}}
 void bal_ast_free(BalAstNode*n){while(n){BalAstNode*x=n->next;bal_ast_free(n->child);free(n);n=x;}}
 static void separators(Parser*p){while(take(p,BAL_T_NEWLINE));}
+static int parse_type_name(Parser *p, char *out, size_t capacity, size_t *used) {
+    if (!is(p, BAL_T_IDENTIFIER) || !cur(p)->length) return 0;
+    size_t n = cur(p)->length;
+    if (*used + n >= capacity) return 0;
+    memcpy(out + *used, cur(p)->start, n); *used += n; p->pos++;
+    if (take(p, BAL_T_LESS)) {
+        if (*used + 1 >= capacity) return 0;
+        out[(*used)++] = '<';
+        if (!parse_type_name(p, out, capacity, used)) return 0;
+        if (take(p, BAL_T_COMMA)) {
+            if (*used + 1 >= capacity) return 0;
+            out[(*used)++] = ',';
+            if (!parse_type_name(p, out, capacity, used)) return 0;
+        }
+        if (!take(p, BAL_T_GREATER) || *used + 1 >= capacity) return 0;
+        out[(*used)++] = '>';
+    }
+    return 1;
+}
 static int parse_type_annotation(Parser *p, char *out, size_t capacity) {
+    size_t used = 0;
     if (is(p, BAL_T_FUNCTION)) {
         if (capacity < 9) return 0;
         memcpy(out, "function", 9); p->pos++;
         return 1;
     }
-    if (!is(p, BAL_T_IDENTIFIER) || !cur(p)->length) return 0;
-    size_t used = cur(p)->length;
-    if (used >= capacity) return 0;
-    memcpy(out, cur(p)->start, used); p->pos++;
-    if (take(p, BAL_T_LESS)) {
-        if (used + 2 >= capacity || !is(p, BAL_T_IDENTIFIER)) return 0;
-        out[used++] = '<';
-        size_t n = cur(p)->length;
-        if (used + n + 2 >= capacity) return 0;
-        memcpy(out + used, cur(p)->start, n); used += n; p->pos++;
-        if (take(p, BAL_T_COMMA)) {
-            out[used++] = ',';
-            if (!is(p, BAL_T_IDENTIFIER)) return 0;
-            n = cur(p)->length;
-            if (used + n + 2 >= capacity) return 0;
-            memcpy(out + used, cur(p)->start, n); used += n; p->pos++;
-        }
-        if (!take(p, BAL_T_GREATER)) return 0;
-        out[used++] = '>';
-    }
+    if (!parse_type_name(p, out, capacity, &used)) return 0;
     out[used] = 0;
     return 1;
 }
