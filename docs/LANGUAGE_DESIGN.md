@@ -24,6 +24,53 @@ show(add(10, 7))
 
 Use a normal `{ ... }` function body when a function needs multiple statements.
 
+## Friendly everyday syntax
+
+BAL keeps `let` available, but also permits automatic variable creation with a
+plain assignment:
+
+```bal
+name = "Josiah"
+age = 21
+```
+
+A `repeat` block executes a fixed number of times. Its count must be a whole
+number from 0 through 100000, and normal `break`, `continue`, and `return`
+control flow applies:
+
+```bal
+repeat 3 {
+    show("Hello BAL")
+}
+```
+
+Arrays support readable mutation methods. `add` (also `append`) adds one value;
+`remove` deletes the first matching value and returns 1 when it removes an item
+or 0 when no match exists:
+
+```bal
+numbers = [10, 20, 30]
+numbers.add(40)
+numbers.remove(20)
+show(numbers)
+```
+
+A `remember` expression creates a stateful, zero-argument callable. It retains
+one explicitly named mutable value between calls:
+
+```bal
+counter = remember count = 0 {
+    count = count + 1
+    return count
+}
+
+show(counter())
+show(counter())
+```
+
+The current `remember` form captures one state variable; it is a deliberately
+small stateful-function feature, not yet a general lexical-closure system.
+
 ## Design principles
 
 1. **General-purpose first** — application behavior belongs in BAL programs and libraries, not hardcoded compiler branches.

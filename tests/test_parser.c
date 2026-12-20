@@ -19,6 +19,8 @@ int main(void){
  " value = value - 1\n"
  "}\n";
  if(!check(valid,1))return 1;
+ if(!check("name = \"Josiah\"\nrepeat 3 {\n show(name)\n}\n",1))return 1;
+ if(!check("counter = remember count = 0 {\n count = count + 1\n return count\n}\nshow(counter())\n",1))return 1;
  if(!check("function square(n) => n * n\nshow(square(5))\n",1))return 1;
  if(!check("function broken(n) => n +\n",0))return 1;
  if(!check("let = 4\n",0))return 1;

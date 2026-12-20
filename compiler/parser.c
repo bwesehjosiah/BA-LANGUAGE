@@ -6,6 +6,7 @@ typedef struct { const BalTokenList *t; size_t pos; BalParseError *e; int failed
 static BalToken *cur(Parser*p){return &p->t->items[p->pos];}
 static BalToken *prev(Parser*p){return &p->t->items[p->pos?p->pos-1:0];}
 static int is(Parser*p,BalTokenType t){return cur(p)->type==t;}
+static int is_word(Parser*p,const char*word){return is(p,BAL_T_IDENTIFIER)&&cur(p)->length==strlen(word)&&!memcmp(cur(p)->start,word,strlen(word));}
 static int take(Parser*p,BalTokenType t){if(is(p,t)){p->pos++;return 1;}return 0;}
 static void fail(Parser*p,const char*m){if(!p->failed&&p->e){p->e->line=cur(p)->line;p->e->column=cur(p)->column;snprintf(p->e->message,sizeof(p->e->message),"%s (found %s)",m,bal_token_name(cur(p)->type));}p->failed=1;}
 static BalAstNode *node(BalNodeKind k,BalToken tok){BalAstNode*n=calloc(1,sizeof(*n));if(n){n->kind=k;n->token=tok;}return n;}
@@ -13,10 +14,19 @@ static void append(BalAstNode*p,BalAstNode*c){if(!p||!c)return;if(!p->child)p->c
 void bal_ast_free(BalAstNode*n){while(n){BalAstNode*x=n->next;bal_ast_free(n->child);free(n);n=x;}}
 static void separators(Parser*p){while(take(p,BAL_T_NEWLINE));}
 static BalAstNode *parse_expr(Parser*p);
+static BalAstNode *parse_block(Parser*p);
 static BalAstNode *parse_primary(Parser*p){
  BalToken tok=*cur(p);BalAstNode*n=NULL;
  if(take(p,BAL_T_NUMBER))return node(BAL_N_NUMBER,tok);
  if(take(p,BAL_T_STRING))return node(BAL_N_STRING,tok);
+ if(is_word(p,"remember")){p->pos++;
+  n=node(BAL_N_REMEMBER,tok);
+  if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected captured variable name after remember");bal_ast_free(n);return NULL;}
+  append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;
+  if(!take(p,BAL_T_ASSIGN)){fail(p,"expected '=' after captured variable name");bal_ast_free(n);return NULL;}
+  BalAstNode *initial=parse_expr(p);if(!initial){bal_ast_free(n);return NULL;}append(n,initial);
+  separators(p);BalAstNode *body=parse_block(p);if(!body){bal_ast_free(n);return NULL;}append(n,body);return n;
+ }
  if(take(p,BAL_T_IDENTIFIER)){
   n=node(BAL_N_IDENTIFIER,tok);if(!n)return NULL;
   if(take(p,BAL_T_LEFT_PAREN)){BalAstNode*a=node(BAL_N_ARGUMENTS,tok);if(!a){bal_ast_free(n);return NULL;}separators(p);
@@ -53,6 +63,7 @@ static BalAstNode *parse_primary(Parser*p){
   if(!take(p,BAL_T_RIGHT_BRACKET)){fail(p,"expected ']' after array elements");bal_ast_free(arr);return NULL;}
   return arr;
  }
+
  if(take(p,BAL_T_LEFT_PAREN)){n=parse_expr(p);if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')'");bal_ast_free(n);return NULL;}return n;}
  fail(p,"expected an expression");return NULL;
 }
@@ -61,7 +72,6 @@ static BalAstNode *binary(BalAstNode*left,BalToken op,BalAstNode*right){BalAstNo
 static BalAstNode *parse_mul(Parser*p){BalAstNode*l=parse_unary(p);while(l&&!p->failed&&(is(p,BAL_T_STAR)||is(p,BAL_T_SLASH))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_unary(p);if(!r){bal_ast_free(l);return NULL;}l=binary(l,o,r);}return l;}
 static BalAstNode *parse_add(Parser*p){BalAstNode*l=parse_mul(p);while(l&&!p->failed&&(is(p,BAL_T_PLUS)||is(p,BAL_T_MINUS))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_mul(p);if(!r){bal_ast_free(l);return NULL;}l=binary(l,o,r);}return l;}
 static BalAstNode *parse_expr(Parser*p){BalAstNode*l=parse_add(p);if(l&&take(p,BAL_T_RANGE)){BalToken o=*prev(p);BalAstNode*r=parse_add(p);if(!r){bal_ast_free(l);return NULL;}BalAstNode*n=node(BAL_N_RANGE,o);if(!n){bal_ast_free(l);bal_ast_free(r);return NULL;}append(n,l);append(n,r);l=n;}if(l&&(is(p,BAL_T_EQUAL)||is(p,BAL_T_NOT_EQUAL)||is(p,BAL_T_GREATER)||is(p,BAL_T_GREATER_EQUAL)||is(p,BAL_T_LESS)||is(p,BAL_T_LESS_EQUAL))){BalToken o=*cur(p);p->pos++;BalAstNode*r=parse_add(p);if(!r){bal_ast_free(l);return NULL;}l=binary(l,o,r);}return l;}
-static BalAstNode *parse_block(Parser*p);
 static BalAstNode *parse_statement(Parser*p){
  separators(p);BalToken tok=*cur(p);BalAstNode*n=NULL,*a=NULL;
  if(take(p,BAL_T_STATIC)){BalAstNode *member=parse_statement(p);if(!member)return NULL;if(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION){fail(p,"static can only modify a class field or function");bal_ast_free(member);return NULL;}member->is_static=1;return member;}
@@ -178,6 +188,9 @@ static BalAstNode *parse_statement(Parser*p){
  if(take(p,BAL_T_BREAK))return node(BAL_N_BREAK,tok);
  if(take(p,BAL_T_CONTINUE))return node(BAL_N_CONTINUE,tok);
  if(take(p,BAL_T_IF)){n=node(BAL_N_IF,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;separators(p);BalAstNode*b=parse_block(p);if(!b)goto bad;append(n,b);{size_t saved=p->pos;separators(p);if(take(p,BAL_T_ELSE)){separators(p);b=parse_block(p);if(!b)goto bad;append(n,b);}else p->pos=saved;}return n;}
+ if(is_word(p,"repeat")){p->pos++;
+  n=node(BAL_N_REPEAT,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;
+ }
  if(take(p,BAL_T_WHILE)){n=node(BAL_N_WHILE,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_FOR)){n=node(BAL_N_FOR,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected loop variable after for");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_IN)){fail(p,"expected 'in' after loop variable");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);separators(p);a=parse_block(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_ABSTRACT)){int was=p->allow_abstract;p->allow_abstract=1;BalAstNode *method=parse_statement(p);p->allow_abstract=was;if(!method||method->kind!=BAL_N_FUNCTION){fail(p,"abstract can only modify a method");bal_ast_free(method);goto bad;}method->is_abstract=1;return method;}
