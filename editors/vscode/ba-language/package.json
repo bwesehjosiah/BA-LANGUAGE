@@ -4,22 +4,56 @@
   "description": "Syntax highlighting, snippets and language configuration for BA LANGUAGE (.bal).",
   "version": "0.1.0",
   "publisher": "boiachiver",
-  "license": "MIT",
-  "engines": { "vscode": "^1.80.0" },
-  "categories": ["Programming Languages", "Snippets"],
-  "keywords": ["BA LANGUAGE", "BAL", "bal", "Boi Achiver"],
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "keywords": [
+    "BA LANGUAGE",
+    "BAL",
+    "bal",
+    "Boi Achiver"
+  ],
   "contributes": {
-    "languages": [{
-      "id": "bal",
-      "aliases": ["BA LANGUAGE", "BAL", "bal"],
-      "extensions": [".bal"],
-      "configuration": "language-configuration.json"
-    }],
-    "grammars": [{
-      "language": "bal",
-      "scopeName": "source.bal",
-      "path": "./syntaxes/bal.tmLanguage.json"
-    }],
-    "snippets": [{ "language": "bal", "path": "./snippets/bal.json" }]
-  }
+    "languages": [
+      {
+        "id": "bal",
+        "aliases": [
+          "BA LANGUAGE",
+          "BAL",
+          "bal"
+        ],
+        "extensions": [
+          ".bal"
+        ],
+        "configuration": "language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "bal",
+        "scopeName": "source.bal",
+        "path": "./syntaxes/bal.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "bal",
+        "path": "./snippets/bal.json"
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bwesehjosiah/BA-LANGUAGE.git"
+  },
+  "files": [
+    "language-configuration.json",
+    "syntaxes/**",
+    "snippets/**",
+    "README.md"
+  ]
 }
