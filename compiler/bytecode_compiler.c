@@ -24,6 +24,7 @@ static size_t compiled_class_count;
 static const BalAstNode *compiled_program_root;
 static int compile_error(BalBytecodeCompileError *error, const char *message);
 static int add_local(LocalTable *locals, BalToken name);
+static int find_local(const LocalTable *locals, BalToken name);
 static char repeat_local_names[BAL_BC_MAX_LOCALS][40];
 static size_t repeat_local_name_count;
 #define BAL_BC_MAX_LOOP_DEPTH 64
@@ -88,15 +89,16 @@ static void loop_pop_and_patch(BalBytecode *program, size_t continue_target,
 
 static int add_temporary_local(LocalTable *locals, int *slot,
                                BalBytecodeCompileError *error) {
-    if (repeat_local_name_count >= BAL_BC_MAX_LOCALS)
-        return compile_error(error, "bytecode temporary local limit exceeded");
-    char *name = repeat_local_names[repeat_local_name_count];
-    snprintf(name, 40, "__bal_temp_%zu", repeat_local_name_count++);
-    BalToken token = {.type=BAL_T_IDENTIFIER, .start=name, .length=strlen(name),
-                      .line=0, .column=0};
-    *slot = add_local(locals, token);
-    if (*slot < 0) return compile_error(error, "bytecode temporary local allocation failed");
-    return 1;
+    while (repeat_local_name_count < BAL_BC_MAX_LOCALS) {
+        char *name = repeat_local_names[repeat_local_name_count];
+        snprintf(name, 40, "__bal_temp_%zu", repeat_local_name_count++);
+        BalToken token = {.type=BAL_T_IDENTIFIER, .start=name, .length=strlen(name),
+                          .line=0, .column=0};
+        if (find_local(locals, token) >= 0) continue;
+        *slot = add_local(locals, token);
+        if (*slot >= 0) return 1;
+    }
+    return compile_error(error, "bytecode temporary local limit exceeded");
 }
 
 static int compile_error(BalBytecodeCompileError *error, const char *message) {

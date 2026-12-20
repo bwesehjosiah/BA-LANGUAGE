@@ -152,6 +152,7 @@ int main(void) {
     if (!run_program("let x = 4\nif x > 2 {\n show(11)\n} else {\n show(22)\n}\n", 11.0)) return 1;
     if (!run_program("let x = 1\nwhile x < 4 {\n x = x + 1\n}\nshow(x)\n", 4.0)) return 1;
     if (!run_program("total = 0\nrepeat 4 {\n total = total + 3\n}\nshow(total)\n", 12.0)) { puts("repeat loop compilation failed"); return 1; }
+    if (!run_program("__bal_temp_0 = 99\nrepeat 2 { __bal_temp_0 = __bal_temp_0 + 1 }\nshow(__bal_temp_0)\n", 101.0)) { puts("compiler temporary local name collision failed"); return 1; }
     if (!run_program("let total = 7\nrepeat 0 {\n total = 99\n}\nshow(total)\n", 7.0)) { puts("zero-count repeat failed"); return 1; }
     if (!run_program("function repeated_sum(n) {\n total = 0\n repeat n { total = total + 2 }\n return total\n}\nshow(repeated_sum(5))\n", 10.0)) { puts("repeat loop inside function failed"); return 1; }
     if (!fails_program("repeat 1.5 { show(1) }\nshow(0)\n")) { puts("fractional repeat count was accepted"); return 1; }
