@@ -694,6 +694,7 @@ void execute_range(char lines[][LINE_SIZE], int start, int end) {
 }
 
 static int bal_file_exit_status = 0;
+static int bal_check_only = 0;
 
 /* Run BAL source file */
 void run_file(const char *filename) {
@@ -763,6 +764,15 @@ void run_file(const char *filename) {
         bal_file_exit_status = 1;
         printf("BAL Parser Error at %d:%d: %s\n",
                parse_error.line, parse_error.column, parse_error.message);
+        bal_tokens_free(&tokens);
+        free(source);
+        free(lines);
+        bal_runtime_shutdown();
+        return;
+    }
+    if (bal_check_only) {
+        puts("BAL_CHECK_OK");
+        bal_ast_free(ast);
         bal_tokens_free(&tokens);
         free(source);
         free(lines);
@@ -841,6 +851,13 @@ static void repl_execute_submission(const char *input) {
 
 /* Interactive REPL uses exactly the same lexer, parser and AST runtime as files. */
 int main(int argc, char *argv[]) {
+    if (argc > 1 && strcmp(argv[1], "--check") == 0) {
+        if (argc != 3) { fprintf(stderr, "Usage: bal --check <file.bal>\n"); return 2; }
+        bal_check_only = 1;
+        run_file(argv[2]);
+        return bal_file_exit_status;
+    }
+
     printf("==============================\n");
     printf("       BA LANGUAGE (BAL)\n");
     printf("       Created by Boi Achiver\n");

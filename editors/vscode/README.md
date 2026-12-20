@@ -22,7 +22,7 @@ Open `http://127.0.0.1:8080` in the same phone's browser. The first run creates 
 Install the BAL extension from the packaged VSIX if it is not already installed:
 
 ```sh
-code-server --install-extension ~/BA-LANGUAGE/editors/vscode/ba-language/ba-language-support-0.2.0.vsix
+code-server --install-extension ~/BA-LANGUAGE/editors/vscode/ba-language/ba-language-support-0.3.0.vsix
 ```
 
 Open a `.bal` file and use **Terminal → Run Build Task** / `Ctrl+Shift+B` to build and run it. Clang must be installed (`pkg install clang`).
@@ -31,7 +31,7 @@ Open a `.bal` file and use **Terminal → Run Build Task** / `Ctrl+Shift+B` to b
 
 1. Install [Visual Studio Code](https://code.visualstudio.com/) and Clang (or another compatible C compiler named `clang`).
 2. Clone this repository and open the `BA-LANGUAGE` folder in VS Code.
-3. Install the BAL extension: open Extensions, choose **… → Install from VSIX...**, and select `editors/vscode/ba-language/ba-language-support-0.2.0.vsix`.
+3. Install the BAL extension: open Extensions, choose **… → Install from VSIX...**, and select `editors/vscode/ba-language/ba-language-support-0.3.0.vsix`.
 4. Open any `.bal` file and press `Ctrl+Shift+B` (`Cmd+Shift+B` on macOS). Select **BAL: Build and Run Current File**.
 
 The workspace tasks compile `compiler/main.c` and run the active `.bal` file. On Windows the task writes `bal.exe`; on Linux, macOS and Termux it writes `bal`. The runtime's relative file paths use the repository root as the working directory.
@@ -48,4 +48,4 @@ From `editors/vscode/ba-language` run:
 npx @vscode/vsce package
 ```
 
-Extension version 0.2.0 adds keyword/built-in autocomplete and a bundled Node.js language server for live delimiter and string diagnostics. These checks are lightweight and are not compiler-backed. Semantic type checking, go-to-definition, debugging and refactoring are not implemented yet.
+Extension version 0.3.0 adds autocomplete for declarations in the current file and compiler-backed lexer/parser diagnostics. Build the BAL compiler in the workspace first; the server invokes `bal --check` without executing the source. If the compiler binary is unavailable, lightweight delimiter/string checks are used. Runtime diagnostics, semantic type checking, go-to-definition, debugging and refactoring are not implemented yet.

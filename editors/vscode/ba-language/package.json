@@ -1,8 +1,8 @@
 {
   "name": "ba-language-support",
   "displayName": "BA LANGUAGE Support",
-  "description": "BA LANGUAGE support with syntax highlighting, snippets, autocomplete and live diagnostics.",
-  "version": "0.2.0",
+  "description": "BA LANGUAGE support with compiler-backed diagnostics and local-symbol autocomplete.",
+  "version": "0.3.0",
   "publisher": "boiachiver",
   "engines": {
     "vscode": "^1.80.0"
