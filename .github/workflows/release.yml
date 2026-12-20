@@ -38,7 +38,7 @@ jobs:
         run: |
           mkdir -p dist
           gcc -std=c11 -O2 -Wall -Wextra compiler/main.c -o bal.exe
-          7z a "dist/bal-${GITHUB_REF_NAME}-windows-x86_64.zip" bal.exe
+          zip -j "dist/bal-${GITHUB_REF_NAME}-windows-x86_64.zip" bal.exe
       - uses: actions/upload-artifact@v4
         with:
           name: bal-windows-x86_64
