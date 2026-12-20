@@ -85,7 +85,7 @@ static int test_errors(void) {
     CHECK(bal_bytecode_emit(&program, BAL_BC_CONSTANT, one), "emit return value");
     CHECK(bal_bytecode_emit(&program, BAL_BC_RETURN, 0), "emit reachable return");
     CHECK(!bal_vm_execute(&program, &result), "execution budget rejects infinite loop");
-    if(strcmp(result.error, "execution step limit exceeded") != 0) fprintf(stderr, "budget got: %s\n", result.error); CHECK(strcmp(result.error, "execution step limit exceeded") == 0, "execution budget message");
+    CHECK(strcmp(result.error, "execution step limit exceeded") == 0, "execution budget message");
     return 0;
 }
 

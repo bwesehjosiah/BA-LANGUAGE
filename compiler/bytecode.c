@@ -78,11 +78,15 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
                 next++; break;
             case BAL_BC_STORE_LOCAL:
                 if(in.operand<0||(size_t)in.operand>=program->local_count) return set_error(error,error_size,"local index out of range");
-                if(d<1) return set_error(error,error_size,"operand stack underflow"); next--; break;
+                if(d<1) return set_error(error,error_size,"operand stack underflow");
+                next--;
+                break;
             case BAL_BC_NEGATE: if(d<1) return set_error(error,error_size,"operand stack underflow"); break;
             case BAL_BC_ADD: case BAL_BC_SUBTRACT: case BAL_BC_MULTIPLY: case BAL_BC_DIVIDE:
             case BAL_BC_EQUAL: case BAL_BC_NOT_EQUAL: case BAL_BC_LESS: case BAL_BC_LESS_EQUAL: case BAL_BC_GREATER: case BAL_BC_GREATER_EQUAL:
-                if(d<2) return set_error(error,error_size,"operand stack underflow"); next--; break;
+                if(d<2) return set_error(error,error_size,"operand stack underflow");
+                next--;
+                break;
             case BAL_BC_JUMP: jump=1; break;
             case BAL_BC_JUMP_IF_FALSE: if(d<1) return set_error(error,error_size,"operand stack underflow"); next--; conditional=1; break;
             case BAL_BC_RETURN:
