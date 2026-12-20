@@ -201,13 +201,11 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
             if (parent < 0) return compile_error(error, "super requires a declared parent class");
             found = find_method_in_class_chain((size_t)parent, method->token);
         } else {
-            for (size_t i = 0; i < compiled_function_count; ++i)
-                if (compiled_function_is_method[i] && same_name(compiled_function_names[i], method->token)) {
-                    found = (int)i; break;
-                }
+            /* Ordinary calls are dynamically dispatched using the receiver's runtime class. */
+            found = 0;
         }
-        if (found < 0) return compile_error(error, is_super ? "parent class has no matching instance method" : "unknown instance method in bytecode class");
-        size_t fn_index = (size_t)found;
+        if (is_super && found < 0) return compile_error(error, "parent class has no matching instance method");
+        size_t fn_index = is_super ? (size_t)found : 0;
         size_t argc = 1;
         if (is_super) {
             int this_slot = find_local(locals, (BalToken){.start="this", .length=4});
@@ -218,10 +216,16 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
             if (!emit_expression(arg, program, locals, error)) return 0;
             argc++;
         }
-        if (compiled_function_arities[fn_index] != argc)
-            return compile_error(error, "instance method argument count mismatch");
-        return bal_bytecode_emit(program, BAL_BC_CALL, (int)fn_index) ||
-               compile_error(error, "method call emission failed");
+        if (is_super) {
+            if (compiled_function_arities[fn_index] != argc) return compile_error(error, "instance method argument count mismatch");
+            return bal_bytecode_emit(program, BAL_BC_CALL, (int)fn_index) || compile_error(error, "method call emission failed");
+        }
+        if (argc > 255) return compile_error(error, "method call argument limit exceeded");
+        int method_name = bal_bytecode_add_string(program, "");
+        if (method_name < 0 || method->token.length >= BAL_BC_MAX_STRING) return compile_error(error, "method name is too long");
+        memcpy(program->strings[method_name], method->token.start, method->token.length);
+        program->strings[method_name][method->token.length] = '\0';
+        return bal_bytecode_emit(program, BAL_BC_METHOD_CALL, (method_name << 8) | (int)(argc - 1)) || compile_error(error, "method call emission failed");
     }
 
     if (node->kind == BAL_N_CALL) {
@@ -242,7 +246,8 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
             if (!interfaces || interfaces->kind != BAL_N_INTERFACES || interfaces->child ||
                 !body || body->kind != BAL_N_BLOCK || body->next)
                 return compile_error(error, "bytecode classes currently do not support interfaces");
-            if (!bal_bytecode_emit(program, BAL_BC_OBJECT_NEW, 0))
+            if (!bal_bytecode_emit(program, BAL_BC_OBJECT_NEW, 0) ||
+                !bal_bytecode_emit(program, BAL_BC_OBJECT_SET_CLASS, (int)class_index))
                 return compile_error(error, "bytecode instruction limit exceeded");
             const BalAstNode *initializer = NULL;
             int constructor_class = (int)class_index;
@@ -564,12 +569,14 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         compiled_class_count++;
     }
 
+    program->class_count = compiled_class_count;
     for (size_t c = 0; c < compiled_class_count; ++c) {
         const BalAstNode *parent_node = class_parent_node(c);
         int parent = parent_class_index(c);
         if (parent_node && parent < 0)
             return compile_error(error, "unknown bytecode parent class");
         if (parent >= (int)c) return compile_error(error, "parent bytecode class must be declared before its child");
+        program->class_parents[c] = parent;
         const BalAstNode *body = class_body_node(c);
         for (const BalAstNode *method = body ? body->child : NULL; method; method = method->next) {
             if (method->kind != BAL_N_FUNCTION) continue;
@@ -583,8 +590,12 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             for (size_t i = 0; i < compiled_function_count; ++i)
                 if (same_name(compiled_function_names[i], method_name->token)) {
                     int is_init = method_name->token.length == 4 && memcmp(method_name->token.start, "init", 4) == 0;
-                    if (!is_init || !compiled_function_is_method[i])
-                        return compile_error(error, "duplicate bytecode function or method name");
+                    if (!compiled_function_is_method[i]) return compile_error(error, "duplicate bytecode function or method name");
+                    if (is_init) continue;
+                    int ancestor = parent_class_index(c);
+                    int inherited_override = 0;
+                    while (ancestor >= 0) { if ((size_t)ancestor == compiled_function_owner[i]) { inherited_override = 1; break; } ancestor = parent_class_index((size_t)ancestor); }
+                    if (!inherited_override) return compile_error(error, "duplicate bytecode method name outside an inheritance chain");
                 }
             size_t arity = 1;
             for (const BalAstNode *param = params->child; param; param = param->next) {
@@ -637,9 +648,19 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         if (zero < 0 || !bal_bytecode_emit(program, BAL_BC_CONSTANT, zero) ||
             !bal_bytecode_emit(program, BAL_BC_RETURN, 0))
             return compile_error(error, "bytecode instruction or constant limit exceeded");
-        if (bal_bytecode_add_function(program, entry, program->instruction_count,
-                                      compiled_function_arities[i], function_locals.count) < 0)
-            return compile_error(error, "bytecode function metadata limit exceeded");
+        int added_function = bal_bytecode_add_function(program, entry, program->instruction_count,
+                                      compiled_function_arities[i], function_locals.count);
+        if (added_function < 0) return compile_error(error, "bytecode function metadata limit exceeded");
+        if (compiled_function_is_method[i]) {
+            char method_name[BAL_BC_MAX_STRING];
+            if (!compiled_function_names[i].start || compiled_function_names[i].length >= sizeof(method_name)) return compile_error(error, "invalid method name");
+            memcpy(method_name, compiled_function_names[i].start, compiled_function_names[i].length); method_name[compiled_function_names[i].length] = '\0';
+            int name_constant = bal_bytecode_add_string(program, method_name);
+            if (name_constant < 0) return compile_error(error, "method name constant limit exceeded");
+            program->functions[added_function].is_method = 1;
+            program->functions[added_function].owner_class = (int)compiled_function_owner[i];
+            program->functions[added_function].method_name_string = name_constant;
+        }
     }
 
     char verify_error[128];

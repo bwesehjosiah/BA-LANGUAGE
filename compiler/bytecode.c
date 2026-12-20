@@ -11,7 +11,7 @@ typedef struct {
 
 typedef struct { char key[BAL_BC_MAX_STRING]; BalVmValue value; } BalVmMapEntry;
 typedef struct { BalVmMapEntry items[BAL_BC_MAX_MAP_ITEMS]; size_t count; } BalVmMap;
-typedef struct { BalVmMapEntry properties[BAL_BC_MAX_OBJECT_PROPERTIES]; size_t count; } BalVmObject;
+typedef struct { BalVmMapEntry properties[BAL_BC_MAX_OBJECT_PROPERTIES]; size_t count; int class_id; } BalVmObject;
 
 typedef struct {
     size_t return_ip;
@@ -39,7 +39,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_OBJECT_HAS_PROPERTY) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_METHOD_CALL) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -50,7 +50,7 @@ int bal_bytecode_add_function(BalBytecode *program, size_t entry, size_t end,
         arity > local_count || local_count > BAL_BC_MAX_LOCALS ||
         entry >= end || end > BAL_BC_MAX_INSTRUCTIONS) return -1;
     size_t index = program->function_count++;
-    program->functions[index] = (BalBytecodeFunction){entry, end, local_count, arity};
+    program->functions[index] = (BalBytecodeFunction){entry, end, local_count, arity, -1, -1, 0};
     return (int)index;
 }
 
@@ -90,6 +90,8 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_OBJECT_SET: return "OBJECT_SET";
         case BAL_BC_OBJECT_GET: return "OBJECT_GET";
         case BAL_BC_OBJECT_HAS_PROPERTY: return "OBJECT_HAS_PROPERTY";
+        case BAL_BC_OBJECT_SET_CLASS: return "OBJECT_SET_CLASS";
+        case BAL_BC_METHOD_CALL: return "METHOD_CALL";
         default: return "UNKNOWN";
     }
 }
@@ -115,7 +117,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_OBJECT_HAS_PROPERTY)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_METHOD_CALL)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -166,6 +168,16 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
             case BAL_BC_OBJECT_NEW:
                 next++;
                 break;
+            case BAL_BC_OBJECT_SET_CLASS:
+                if (depth[ip] < 1 || in.operand < 0 || (size_t)in.operand >= program->class_count) return set_error(error, error_size, "invalid object class assignment");
+                break;
+            case BAL_BC_METHOD_CALL: {
+                int argc = in.operand & 255;
+                int name_index = in.operand >> 8;
+                if (in.operand < 0 || name_index < 0 || (size_t)name_index >= program->string_count || depth[ip] < argc + 1) return set_error(error, error_size, "invalid method call site");
+                next -= argc;
+                break;
+            }
             case BAL_BC_OBJECT_SET:
                 if (depth[ip] < 3) return set_error(error, error_size, "operand stack underflow");
                 next -= 2;
@@ -260,6 +272,7 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
         return set_error(error, error_size, "constant count exceeds limit");
     if (program->local_count > BAL_BC_MAX_LOCALS)
         return set_error(error, error_size, "local count exceeds limit");
+    if (program->class_count > BAL_BC_MAX_CLASSES) return set_error(error, error_size, "class count exceeds limit");
     if (program->function_count > BAL_BC_MAX_FUNCTIONS)
         return set_error(error, error_size, "function count exceeds limit");
     main_end = program->main_end ? program->main_end : program->instruction_count;
@@ -269,6 +282,7 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
     size_t expected_entry = main_end;
     for (size_t i = 0; i < program->function_count; ++i) {
         const BalBytecodeFunction *fn = &program->functions[i];
+        if (fn->is_method && (fn->owner_class < 0 || (size_t)fn->owner_class >= program->class_count || fn->method_name_string < 0 || (size_t)fn->method_name_string >= program->string_count)) return set_error(error, error_size, "invalid method metadata");
         if (fn->entry != expected_entry || fn->entry >= fn->end ||
             fn->end > program->instruction_count || fn->arity > fn->local_count ||
             fn->local_count > BAL_BC_MAX_LOCALS)
@@ -303,6 +317,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     memset(arrays, 0, sizeof(arrays));
     memset(maps, 0, sizeof(maps));
     memset(objects, 0, sizeof(objects));
+    for (size_t oi = 0; oi < BAL_BC_MAX_OBJECTS; ++oi) objects[oi].class_id = -1;
     frames[0].function_index = (size_t)-1;
 
     for (;;) {
@@ -359,6 +374,37 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 stack[stack_count].type = BAL_VM_OBJECT; stack[stack_count].object_id = (int)object_count++;
                 stack_count++;
                 break;
+            case BAL_BC_OBJECT_SET_CLASS: {
+                BalVmValue object = stack[stack_count - 1];
+                if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || in.operand < 0 || (size_t)in.operand >= program->class_count) { snprintf(result->error, sizeof(result->error), "%s", "invalid class assignment to object"); return 0; }
+                objects[object.object_id].class_id = in.operand;
+                break;
+            }
+            case BAL_BC_METHOD_CALL: {
+                size_t argc = (size_t)(in.operand & 255);
+                size_t name_index = (size_t)(in.operand >> 8);
+                size_t base = stack_count - argc - 1;
+                BalVmValue receiver = stack[base];
+                if (receiver.type != BAL_VM_OBJECT || receiver.object_id < 0 || (size_t)receiver.object_id >= object_count) { snprintf(result->error, sizeof(result->error), "%s", "instance method receiver must be an object"); return 0; }
+                int class_id = objects[receiver.object_id].class_id;
+                int method_index = -1;
+                while (class_id >= 0) {
+                    for (size_t fi = 0; fi < program->function_count; ++fi) {
+                        const BalBytecodeFunction *candidate = &program->functions[fi];
+                        if (candidate->is_method && candidate->owner_class == class_id && strcmp(program->strings[candidate->method_name_string], program->strings[name_index]) == 0) { method_index = (int)fi; break; }
+                    }
+                    if (method_index >= 0) break;
+                    class_id = program->class_parents[class_id];
+                }
+                if (method_index < 0) { snprintf(result->error, sizeof(result->error), "method '%s' not found for object's class", program->strings[name_index]); return 0; }
+                const BalBytecodeFunction *fn = &program->functions[method_index];
+                if (fn->arity != argc + 1) { snprintf(result->error, sizeof(result->error), "method '%s' argument count mismatch", program->strings[name_index]); return 0; }
+                if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); return 0; }
+                BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
+                callee->return_ip = ip + 1; callee->stack_base = base; callee->function_index = (size_t)method_index;
+                for (size_t ai = 0; ai < fn->arity; ++ai) callee->locals[ai] = stack[base + ai];
+                stack_count = base; frame_count++; ip = fn->entry; continue;
+            }
             case BAL_BC_OBJECT_SET: {
                 BalVmValue value = stack[--stack_count]; BalVmValue key = stack[--stack_count]; BalVmValue object = stack[--stack_count];
                 if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || key.type != BAL_VM_STRING) { snprintf(result->error, sizeof(result->error), "%s", "set_property() expects an object, string property name, and value"); return 0; }

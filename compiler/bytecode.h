@@ -17,6 +17,7 @@
 #define BAL_BC_MAX_MAP_ITEMS 64
 #define BAL_BC_MAX_OBJECTS 32
 #define BAL_BC_MAX_OBJECT_PROPERTIES 64
+#define BAL_BC_MAX_CLASSES 64
 
 typedef enum {
     BAL_BC_CONSTANT = 0,
@@ -52,7 +53,9 @@ typedef enum {
     BAL_BC_OBJECT_NEW,
     BAL_BC_OBJECT_SET,
     BAL_BC_OBJECT_GET,
-    BAL_BC_OBJECT_HAS_PROPERTY
+    BAL_BC_OBJECT_HAS_PROPERTY,
+    BAL_BC_OBJECT_SET_CLASS,
+    BAL_BC_METHOD_CALL
 } BalOpcode;
 
 typedef struct {
@@ -65,6 +68,9 @@ typedef struct {
     size_t end;
     size_t local_count;
     size_t arity;
+    int owner_class;
+    int method_name_string;
+    int is_method;
 } BalBytecodeFunction;
 
 typedef struct {
@@ -78,6 +84,8 @@ typedef struct {
     size_t main_end;
     BalBytecodeFunction functions[BAL_BC_MAX_FUNCTIONS];
     size_t function_count;
+    size_t class_count;
+    int class_parents[BAL_BC_MAX_CLASSES];
 } BalBytecode;
 
 typedef enum { BAL_VM_NUMBER, BAL_VM_STRING, BAL_VM_ARRAY, BAL_VM_MAP, BAL_VM_OBJECT } BalVmValueType;
