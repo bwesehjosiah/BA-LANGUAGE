@@ -141,12 +141,14 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         const BalAstNode *property = receiver ? receiver->next : NULL;
         if (!receiver || !property || property->kind != BAL_N_IDENTIFIER || property->next)
             return compile_error(error, "malformed object property access");
+        int static_class = receiver->kind == BAL_N_IDENTIFIER ? find_class_index(receiver->token) : -1;
         char key[BAL_BC_MAX_STRING];
         if (!property->token.start || property->token.length == 0 || property->token.length >= sizeof(key))
             return compile_error(error, "invalid object property name");
         memcpy(key, property->token.start, property->token.length); key[property->token.length] = '\0';
         int constant = bal_bytecode_add_string(program, key);
-        if (constant < 0 || !emit_expression(receiver, program, locals, error) ||
+        if (constant < 0 ||
+            !(static_class >= 0 ? bal_bytecode_emit(program, BAL_BC_CLASS_STATIC_OBJECT, static_class) : emit_expression(receiver, program, locals, error)) ||
             !bal_bytecode_emit(program, BAL_BC_STRING_CONSTANT, constant) ||
             !bal_bytecode_emit(program, BAL_BC_OBJECT_GET, 0))
             return error && error->message[0] ? 0 : compile_error(error, "bytecode property access emission failed");
@@ -299,9 +301,9 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
             while (chain_count > 0) {
                 const BalAstNode *field_body = class_body_node(class_chain[--chain_count]);
                 for (const BalAstNode *field = field_body ? field_body->child : NULL; field; field = field->next) {
-                if (field->kind != BAL_N_LET) continue;
-                if (field->is_static || field->visibility != 0)
-                    return compile_error(error, "bytecode classes currently support public instance fields only");
+                if (field->kind != BAL_N_LET || field->is_static) continue;
+                if (field->visibility != 0)
+                    return compile_error(error, "bytecode classes currently support public fields only");
                 const BalAstNode *field_name = field->child;
                 const BalAstNode *initial = field_name ? field_name->next : NULL;
                 if (!field_name || field_name->kind != BAL_N_IDENTIFIER || !initial || initial->next ||
@@ -459,7 +461,9 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
                 return compile_error(error, "malformed object property assignment");
             memcpy(key, property->token.start, property->token.length); key[property->token.length] = '\0';
             int constant = bal_bytecode_add_string(program, key);
-            if (constant < 0 || !emit_expression(receiver, program, locals, error) ||
+            int static_class = receiver && receiver->kind == BAL_N_IDENTIFIER ? find_class_index(receiver->token) : -1;
+            if (constant < 0 ||
+                !(static_class >= 0 ? bal_bytecode_emit(program, BAL_BC_CLASS_STATIC_OBJECT, static_class) : emit_expression(receiver, program, locals, error)) ||
                 !bal_bytecode_emit(program, BAL_BC_STRING_CONSTANT, constant) ||
                 !emit_expression(value, program, locals, error) ||
                 !bal_bytecode_emit(program, BAL_BC_OBJECT_SET, 0))
@@ -602,6 +606,8 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         compiled_class_count++;
     }
 
+    if (compiled_class_count > BAL_BC_MAX_OBJECTS)
+        return compile_error(error, "bytecode class static-storage limit exceeded");
     program->class_count = compiled_class_count;
     for (size_t c = 0; c < compiled_class_count; ++c) {
         const BalAstNode *parent_node = class_parent_node(c);
@@ -670,6 +676,29 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
                 if (implementation < 0 || compiled_function_arities[implementation] != required_arity)
                     return compile_error(error, "class does not implement an interface method with matching arity");
             }
+        }
+    }
+
+    /* Allocate each class's static storage as a VM-owned object and initialize declared static fields. */
+    for (size_t c = 0; c < compiled_class_count; ++c) {
+        const BalAstNode *body = class_body_node(c);
+        for (const BalAstNode *field = body ? body->child : NULL; field; field = field->next) {
+            if (field->kind != BAL_N_LET || !field->is_static) continue;
+            const BalAstNode *field_name = field->child;
+            const BalAstNode *initial = field_name ? field_name->next : NULL;
+            if (field->visibility != 0 || !field_name || field_name->kind != BAL_N_IDENTIFIER || !initial || initial->next ||
+                (initial->kind != BAL_N_NUMBER && initial->kind != BAL_N_STRING))
+                return compile_error(error, "static fields require public number or string literal defaults");
+            char key[BAL_BC_MAX_STRING];
+            if (!field_name->token.start || field_name->token.length == 0 || field_name->token.length >= sizeof(key))
+                return compile_error(error, "invalid static field name");
+            memcpy(key, field_name->token.start, field_name->token.length); key[field_name->token.length] = '\0';
+            int key_constant = bal_bytecode_add_string(program, key);
+            if (key_constant < 0 || !bal_bytecode_emit(program, BAL_BC_CLASS_STATIC_OBJECT, (int)c) ||
+                !bal_bytecode_emit(program, BAL_BC_STRING_CONSTANT, key_constant) ||
+                !emit_expression(initial, program, &locals, error) ||
+                !bal_bytecode_emit(program, BAL_BC_OBJECT_SET, 0) || !bal_bytecode_emit(program, BAL_BC_POP, 0))
+                return error && error->message[0] ? 0 : compile_error(error, "static field initialization emission failed");
         }
     }
 

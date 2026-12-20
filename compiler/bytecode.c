@@ -39,7 +39,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_STATIC_METHOD_CALL) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_CLASS_STATIC_OBJECT) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -93,6 +93,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_OBJECT_SET_CLASS: return "OBJECT_SET_CLASS";
         case BAL_BC_METHOD_CALL: return "METHOD_CALL";
         case BAL_BC_STATIC_METHOD_CALL: return "STATIC_METHOD_CALL";
+        case BAL_BC_CLASS_STATIC_OBJECT: return "CLASS_STATIC_OBJECT";
         default: return "UNKNOWN";
     }
 }
@@ -118,7 +119,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_STATIC_METHOD_CALL)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_CLASS_STATIC_OBJECT)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -166,7 +167,8 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
                 next++;
                 break;
-            case BAL_BC_OBJECT_NEW:
+            case BAL_BC_OBJECT_NEW: case BAL_BC_CLASS_STATIC_OBJECT:
+                if (in.opcode == BAL_BC_CLASS_STATIC_OBJECT && (in.operand < 0 || (size_t)in.operand >= program->class_count)) return set_error(error, error_size, "invalid static class object index");
                 next++;
                 break;
             case BAL_BC_OBJECT_SET_CLASS:
@@ -312,7 +314,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     BalVmArray arrays[BAL_BC_MAX_ARRAYS];
     BalVmMap maps[BAL_BC_MAX_MAPS];
     BalVmObject objects[BAL_BC_MAX_OBJECTS];
-    size_t array_count = 0, map_count = 0, object_count = 0;
+    size_t array_count = 0, map_count = 0, object_count = program ? program->class_count : 0;
     size_t stack_count = 0, steps = 0, ip = 0, frame_count = 0;
     size_t main_locals = program ? program->local_count : 0;
 
@@ -329,6 +331,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     memset(maps, 0, sizeof(maps));
     memset(objects, 0, sizeof(objects));
     for (size_t oi = 0; oi < BAL_BC_MAX_OBJECTS; ++oi) objects[oi].class_id = -1;
+    if (program && program->class_count > BAL_BC_MAX_OBJECTS) { snprintf(result->error, sizeof(result->error), "%s", "static class storage limit exceeded"); return 0; }
+    for (size_t ci = 0; program && ci < program->class_count; ++ci) objects[ci].class_id = -2;
     frames[0].function_index = (size_t)-1;
 
     for (;;) {
@@ -378,6 +382,10 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 if (stack_count >= BAL_BC_MAX_STACK) { snprintf(result->error, sizeof(result->error), "%s", "operand stack overflow"); return 0; }
                 stack[stack_count] = stack[stack_count - 1];
                 stack_count++;
+                break;
+            case BAL_BC_CLASS_STATIC_OBJECT:
+                if (in.operand < 0 || (size_t)in.operand >= program->class_count || stack_count >= BAL_BC_MAX_STACK) { snprintf(result->error, sizeof(result->error), "%s", "invalid static class object access"); return 0; }
+                stack[stack_count].type = BAL_VM_OBJECT; stack[stack_count].object_id = in.operand; stack_count++;
                 break;
             case BAL_BC_OBJECT_NEW:
                 if (object_count >= BAL_BC_MAX_OBJECTS) { snprintf(result->error, sizeof(result->error), "%s", "object storage limit exceeded"); return 0; }
