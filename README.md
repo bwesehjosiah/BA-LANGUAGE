@@ -10,18 +10,36 @@ BAL has its own lexer, recursive-descent parser, AST runtime, .bal source format
 
 BAL includes a VS Code extension for `.bal` files, syntax highlighting, snippets, autocomplete, compiler-backed live diagnostics, and workspace build/run tasks. Install the packaged extension at `editors/vscode/ba-language/ba-language-support-0.3.0.vsix`, open this repository as the workspace, and press `Ctrl+Shift+B` to build and run the active BAL file. Android users can use code-server in Termux; see [the VS Code setup guide](editors/vscode/README.md).
 
-## Build and run
+## Install and run
 
-Requirements: Clang or GCC, a POSIX-compatible shell for tests, and Git.
+### Android (Termux)
+
+Install BAL directly in Termux. The installer installs Clang and Git, downloads the source, builds the interpreter, and installs the `bal` command in Termux's executable path:
 
 ~~~sh
-git clone https://github.com/bwesehjosiah/BA-LANGUAGE.git
-cd BA-LANGUAGE
-clang -std=c11 compiler/main.c -o bal
-./bal examples/functions.bal
+curl -fsSL https://raw.githubusercontent.com/bwesehjosiah/BA-LANGUAGE/main/scripts/install-termux.sh | bash
 ~~~
 
-On Android, run these commands in Termux after installing clang and git.
+Then run a BAL program:
+
+~~~sh
+bal examples/hello_install.bal
+~~~
+
+### Windows, Linux and macOS
+
+Download the archive for your operating system from [GitHub Releases](https://github.com/bwesehjosiah/BA-LANGUAGE/releases), extract the `bal` executable (`bal.exe` on Windows), and run it from a terminal. Add its folder to `PATH` to use `bal` from any project directory. Release archives include SHA-256 checksums.
+
+### Build from source
+
+Requirements: Clang or GCC.
+
+~~~sh
+clang -std=c11 -O2 -Wall -Wextra compiler/main.c -o bal
+./bal examples/hello_install.bal
+~~~
+
+The release workflow builds desktop binaries when a `v*` tag is pushed. Android/Termux uses its native installer because Termux executables target Android's environment, not ordinary desktop Linux.
 
 ## Language overview
 
