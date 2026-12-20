@@ -211,6 +211,13 @@ int main(void) {
     if (!fails_program("class Vault {\n private function reveal() { return 40 }\n}\nlet vault = Vault()\nshow(vault.reveal())\n")) { puts("private method call was allowed"); return 1; }
     if (!fails_program("class Vault {\n private static let secret = 40\n}\nshow(Vault.secret)\n")) { puts("private static field read was allowed"); return 1; }
     if (!fails_program("class Vault {\n private static function reveal() { return 40 }\n}\nshow(Vault.reveal())\n")) { puts("private static method call was allowed"); return 1; }
+    if (!run_program("class Base {\n protected let score = 40\n protected function read_score() { return this.score }\n protected static let shared = 2\n protected static function shared_score() { return 40 }\n}\nclass Child extends Base {\n function total() { this.score = this.score + 1\n return this.read_score() +  Base.shared +  Base.shared_score() }\n}\nlet child = Child()\nshow(child.total())\n", 83.0)) { puts("protected members were not accessible from subclass"); return 1; }
+    if (!fails_program("class Base {\n protected let score = 40\n}\nlet base = Base()\nshow(base.score)\n")) { puts("protected field read was allowed externally"); return 1; }
+    if (!fails_program("class Base {\n protected let score = 40\n}\nlet base = Base()\nbase.score = 9\nshow(1)\n")) { puts("protected field write was allowed externally"); return 1; }
+    if (!fails_program("class Base {\n protected function secret() { return 40 }\n}\nlet base = Base()\nshow(base.secret())\n")) { puts("protected method call was allowed externally"); return 1; }
+    if (!fails_program("class Base {\n protected static let secret = 40\n}\nshow(Base.secret)\n")) { puts("protected static field read was allowed externally"); return 1; }
+    if (!fails_program("class Base {\n protected static function secret() { return 40 }\n}\nshow(Base.secret())\n")) { puts("protected static method call was allowed externally"); return 1; }
+    if (!fails_program("class Base {\n protected let score = 40\n}\nclass Unrelated {\n function read(other) { return other.score }\n}\nlet base = Base()\nlet other = Unrelated()\nshow(other.read(base))\n")) { puts("unrelated class accessed protected field"); return 1; }
     puts("BAL AST-to-bytecode compiler and local variable tests passed.");
     return 0;
 }

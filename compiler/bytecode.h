@@ -76,9 +76,10 @@ typedef struct {
     int is_method;
     int is_static;
     int is_private;
+    int is_protected;
 } BalBytecodeFunction;
 
-typedef struct { int owner_class; int name_string; int is_static; int is_private; } BalBytecodeField;
+typedef struct { int owner_class; int name_string; int is_static; int is_private; int is_protected; } BalBytecodeField;
 
 typedef struct {
     BalInstruction instructions[BAL_BC_MAX_INSTRUCTIONS];

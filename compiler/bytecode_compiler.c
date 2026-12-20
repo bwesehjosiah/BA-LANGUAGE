@@ -627,7 +627,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             if (field_name_index < 0) return compile_error(error, "field name constant limit exceeded");
             BalBytecodeField *metadata = &program->fields[program->field_count++];
             metadata->owner_class = (int)c; metadata->name_string = field_name_index;
-            metadata->is_static = field->is_static; metadata->is_private = field->visibility == 1;
+            metadata->is_static = field->is_static; metadata->is_private = field->visibility == 1; metadata->is_protected = field->visibility == 2;
         }
         for (const BalAstNode *method = body ? body->child : NULL; method; method = method->next) {
             if (method->kind != BAL_N_FUNCTION) continue;
@@ -762,6 +762,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
             program->functions[added_function].is_method = 1;
             program->functions[added_function].is_static = compiled_function_is_static[i];
             program->functions[added_function].is_private = function->visibility == 1;
+            program->functions[added_function].is_protected = function->visibility == 2;
             program->functions[added_function].owner_class = (int)compiled_function_owner[i];
             program->functions[added_function].method_name_string = name_constant;
         }

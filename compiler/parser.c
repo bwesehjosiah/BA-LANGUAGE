@@ -65,11 +65,11 @@ static BalAstNode *parse_block(Parser*p);
 static BalAstNode *parse_statement(Parser*p){
  separators(p);BalToken tok=*cur(p);BalAstNode*n=NULL,*a=NULL;
  if(take(p,BAL_T_STATIC)){BalAstNode *member=parse_statement(p);if(!member)return NULL;if(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION){fail(p,"static can only modify a class field or function");bal_ast_free(member);return NULL;}member->is_static=1;return member;}
- if(is(p,BAL_T_PUBLIC)||is(p,BAL_T_PRIVATE)){
-  int visibility=is(p,BAL_T_PRIVATE)?1:0;p->pos++;
+ if(is(p,BAL_T_PUBLIC)||is(p,BAL_T_PRIVATE)||is(p,BAL_T_PROTECTED)){
+  int visibility=is(p,BAL_T_PRIVATE)?1:(is(p,BAL_T_PROTECTED)?2:0);p->pos++;
   BalAstNode *member=parse_statement(p);
   if(!member)return NULL;
-  if(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION){fail(p,"public/private can only modify a field or function");bal_ast_free(member);return NULL;}
+  if(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION){fail(p,"public/private/protected can only modify a field or function");bal_ast_free(member);return NULL;}
   member->visibility=visibility;return member;
  }
  if(take(p,BAL_T_LET)){n=node(BAL_N_LET,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected variable name after let");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(!take(p,BAL_T_ASSIGN)){fail(p,"expected '=' in variable declaration");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
