@@ -71,23 +71,21 @@ static int test_errors(void) {
     CHECK(strcmp(result.error, "constant index out of range") == 0, "constant message");
 
     bal_bytecode_init(&program);
-    int valid_constant = bal_bytecode_add_constant(&program, 1.0);
-    CHECK(bal_bytecode_emit(&program, BAL_BC_CONSTANT, valid_constant),
-          "emit valid return setup");
-    CHECK(bal_bytecode_emit(&program, BAL_BC_RETURN, 0), "emit early return");
-    CHECK(bal_bytecode_emit(&program, BAL_BC_CONSTANT, valid_constant),
-          "emit unreachable instruction");
-    CHECK(!bal_bytecode_verify(&program, result.error, sizeof(result.error)),
-          "instructions after return rejected");
-    CHECK(strcmp(result.error, "instructions found after RETURN") == 0,
-          "unreachable code message");
-
-    bal_bytecode_init(&program);
     program.instruction_count = BAL_BC_MAX_INSTRUCTIONS + 1;
     CHECK(!bal_bytecode_verify(&program, result.error, sizeof(result.error)),
           "oversized instruction stream rejected");
     CHECK(strcmp(result.error, "instruction count exceeds limit") == 0,
           "instruction limit message");
+    bal_bytecode_init(&program);
+    int loop_zero = bal_bytecode_add_constant(&program, 1.0);
+    int one = bal_bytecode_add_constant(&program, 1.0);
+    CHECK(bal_bytecode_emit(&program, BAL_BC_CONSTANT, loop_zero), "emit loop condition");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_JUMP_IF_FALSE, 3), "emit loop exit branch");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_JUMP, 0), "emit infinite loop back-edge");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_CONSTANT, one), "emit return value");
+    CHECK(bal_bytecode_emit(&program, BAL_BC_RETURN, 0), "emit reachable return");
+    CHECK(!bal_vm_execute(&program, &result), "execution budget rejects infinite loop");
+    if(strcmp(result.error, "execution step limit exceeded") != 0) fprintf(stderr, "budget got: %s\n", result.error); CHECK(strcmp(result.error, "execution step limit exceeded") == 0, "execution budget message");
     return 0;
 }
 

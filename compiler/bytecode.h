@@ -7,6 +7,7 @@
 #define BAL_BC_MAX_CONSTANTS 256
 #define BAL_BC_MAX_STACK 256
 #define BAL_BC_MAX_LOCALS 128
+#define BAL_BC_MAX_STEPS 1000000
 
 typedef enum {
     BAL_BC_CONSTANT = 0,
@@ -17,6 +18,14 @@ typedef enum {
     BAL_BC_NEGATE,
     BAL_BC_LOAD_LOCAL,
     BAL_BC_STORE_LOCAL,
+    BAL_BC_EQUAL,
+    BAL_BC_NOT_EQUAL,
+    BAL_BC_LESS,
+    BAL_BC_LESS_EQUAL,
+    BAL_BC_GREATER,
+    BAL_BC_GREATER_EQUAL,
+    BAL_BC_JUMP,
+    BAL_BC_JUMP_IF_FALSE,
     BAL_BC_RETURN
 } BalOpcode;
 

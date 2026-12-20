@@ -82,6 +82,12 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
             case BAL_T_MINUS: opcode = BAL_BC_SUBTRACT; break;
             case BAL_T_STAR: opcode = BAL_BC_MULTIPLY; break;
             case BAL_T_SLASH: opcode = BAL_BC_DIVIDE; break;
+            case BAL_T_EQUAL: opcode = BAL_BC_EQUAL; break;
+            case BAL_T_NOT_EQUAL: opcode = BAL_BC_NOT_EQUAL; break;
+            case BAL_T_LESS: opcode = BAL_BC_LESS; break;
+            case BAL_T_LESS_EQUAL: opcode = BAL_BC_LESS_EQUAL; break;
+            case BAL_T_GREATER: opcode = BAL_BC_GREATER; break;
+            case BAL_T_GREATER_EQUAL: opcode = BAL_BC_GREATER_EQUAL; break;
             default: return compile_error(error, "unsupported binary operator");
         }
         return bal_bytecode_emit(program, opcode, 0) ||
@@ -110,50 +116,76 @@ int bal_bytecode_compile_expression(const BalAstNode *expression,
     return finish_program(program, error);
 }
 
+static int emit_statements(const BalAstNode *statement, BalBytecode *program,
+                           LocalTable *locals, BalBytecodeCompileError *error) {
+    for (; statement; statement=statement->next) {
+        if(statement->kind==BAL_N_LET) {
+            const BalAstNode *name=statement->child, *value=name?name->next:NULL;
+            if(!name||name->kind!=BAL_N_IDENTIFIER||!value||value->next) return compile_error(error,"malformed variable declaration");
+            int slot=add_local(locals,name->token);
+            if(slot<0) return compile_error(error,"duplicate variable or local limit exceeded");
+            if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
+                return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
+        } else if(statement->kind==BAL_N_ASSIGN) {
+            const BalAstNode *value=statement->child; int slot=find_local(locals,statement->token);
+            if(slot<0) return compile_error(error,"assignment to unknown local variable");
+            if(!value||value->next) return compile_error(error,"malformed variable assignment");
+            if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
+                return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
+        } else if(statement->kind==BAL_N_SHOW) {
+            const BalAstNode *value=statement->child;
+            if(!value||value->next) return compile_error(error,"malformed show statement");
+            if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,0))
+                return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
+        } else if(statement->kind==BAL_N_IF) {
+            const BalAstNode *condition=statement->child;
+            const BalAstNode *then_block=condition?condition->next:NULL;
+            const BalAstNode *else_block=then_block?then_block->next:NULL;
+            if(!condition||!then_block||then_block->kind!=BAL_N_BLOCK||(else_block&&else_block->kind!=BAL_N_BLOCK)|| (else_block&&else_block->next))
+                return compile_error(error,"malformed if statement");
+            if(!emit_expression(condition,program,locals,error)) return 0;
+            size_t false_jump=program->instruction_count;
+            if(!bal_bytecode_emit(program,BAL_BC_JUMP_IF_FALSE,0)) return compile_error(error,"bytecode instruction limit exceeded");
+            if(!emit_statements(then_block->child,program,locals,error)) return 0;
+            if(else_block) {
+                size_t end_jump=program->instruction_count;
+                if(!bal_bytecode_emit(program,BAL_BC_JUMP,0)) return compile_error(error,"bytecode instruction limit exceeded");
+                program->instructions[false_jump].operand=(int)program->instruction_count;
+                if(!emit_statements(else_block->child,program,locals,error)) return 0;
+                program->instructions[end_jump].operand=(int)program->instruction_count;
+            } else program->instructions[false_jump].operand=(int)program->instruction_count;
+        } else if(statement->kind==BAL_N_WHILE) {
+            const BalAstNode *condition=statement->child;
+            const BalAstNode *body=condition?condition->next:NULL;
+            if(!condition||!body||body->kind!=BAL_N_BLOCK||body->next) return compile_error(error,"malformed while statement");
+            size_t loop_start=program->instruction_count;
+            if(!emit_expression(condition,program,locals,error)) return 0;
+            size_t exit_jump=program->instruction_count;
+            if(!bal_bytecode_emit(program,BAL_BC_JUMP_IF_FALSE,0)) return compile_error(error,"bytecode instruction limit exceeded");
+            if(!emit_statements(body->child,program,locals,error)) return 0;
+            if(!bal_bytecode_emit(program,BAL_BC_JUMP,(int)loop_start)) return compile_error(error,"bytecode instruction limit exceeded");
+            program->instructions[exit_jump].operand=(int)program->instruction_count;
+        } else return compile_error(error,"unsupported statement in bytecode program");
+    }
+    return 1;
+}
+
 int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
                                  BalBytecodeCompileError *error) {
-    LocalTable locals = {0};
-    const BalAstNode *statement;
-    const int result_slot = 0;
-    int saw_show = 0;
-    if (error) error->message[0] = '\0';
-    if (!root || !program || (root->kind != BAL_N_PROGRAM && root->kind != BAL_N_BLOCK))
-        return compile_error(error, "expected a BAL program or block");
+    LocalTable locals={0};
+    int saw_show=0;
+    if(error) error->message[0]='\0';
+    if(!root||!program||(root->kind!=BAL_N_PROGRAM&&root->kind!=BAL_N_BLOCK))
+        return compile_error(error,"expected a BAL program or block");
     bal_bytecode_init(program);
-
-    for (statement = root->child; statement; statement = statement->next) {
-        if (statement->kind == BAL_N_LET) {
-            const BalAstNode *name = statement->child;
-            const BalAstNode *value = name ? name->next : NULL;
-            if (!name || name->kind != BAL_N_IDENTIFIER || !value || value->next)
-                return compile_error(error, "malformed variable declaration");
-            int slot = add_local(&locals, name->token);
-            if (slot < 0) return compile_error(error, "duplicate variable or local limit exceeded");
-            if (!emit_expression(value, program, &locals, error) ||
-                !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, slot))
-                return error && error->message[0] ? 0 : compile_error(error, "bytecode instruction limit exceeded");
-        } else if (statement->kind == BAL_N_ASSIGN) {
-            const BalAstNode *value = statement->child;
-            int slot = find_local(&locals, statement->token);
-            if (slot < 0) return compile_error(error, "assignment to unknown local variable");
-            if (!value || value->next) return compile_error(error, "malformed variable assignment");
-            if (!emit_expression(value, program, &locals, error) ||
-                !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, slot))
-                return error && error->message[0] ? 0 : compile_error(error, "bytecode instruction limit exceeded");
-        } else if (statement->kind == BAL_N_SHOW) {
-            const BalAstNode *value = statement->child;
-            if (!value || value->next) return compile_error(error, "malformed show statement");
-            saw_show = 1;
-            if (!emit_expression(value, program, &locals, error) ||
-                !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, result_slot))
-                return error && error->message[0] ? 0 : compile_error(error, "bytecode instruction limit exceeded");
-        } else {
-            return compile_error(error, "unsupported statement in bytecode program");
-        }
-    }
-    if (!saw_show) return compile_error(error, "program must contain at least one show statement");
-    program->local_count = locals.count + 1;
-    if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, result_slot))
-        return compile_error(error, "bytecode instruction limit exceeded");
-    return finish_program(program, error);
+    /* Reserve local slot zero for the most recent show result. */
+    locals.count=0;
+    if(!emit_statements(root->child,program,&locals,error)) return 0;
+    for(size_t i=0;i<program->instruction_count;i++)
+        if(program->instructions[i].opcode==BAL_BC_STORE_LOCAL&&program->instructions[i].operand==0) saw_show=1;
+    if(!saw_show) return compile_error(error,"program must contain at least one show statement");
+    /* User locals use one-based slots; slot zero is the show result. */
+    program->local_count=locals.count+1;
+    if(!bal_bytecode_emit(program,BAL_BC_LOAD_LOCAL,0)) return compile_error(error,"bytecode instruction limit exceeded");
+    return finish_program(program,error);
 }

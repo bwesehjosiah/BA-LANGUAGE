@@ -16,33 +16,35 @@
 
 `compiler/bytecode.h` and `compiler/bytecode.c` define a small numeric stack
 machine. The current instruction set supports constants, local-variable loads and stores,
-addition, subtraction, multiplication, division, unary negation and return. A verifier checks instruction
+addition, subtraction, multiplication, division, unary negation, numeric comparisons,
+local loads/stores, conditional/unconditional jumps and return. A verifier checks instruction
 and constant bounds, stack effects, return shape and unreachable instructions
 before execution. The VM has bounded instruction, constant, local-slot and operand-stack
 storage, and reports invalid constant indices, stack underflow, division by zero,
 missing return and malformed instruction streams.
 
-This prototype is intentionally not a complete BAL VM. It does not yet execute functions, branches, loops, strings, arrays, maps,
-objects, modules, exceptions or garbage-collected values.
+This prototype is intentionally not a complete BAL VM. It does not yet execute functions, strings, arrays, maps, objects, modules,
+exceptions or garbage-collected values.
 
 ## AST-to-bytecode expression compiler
 
 `compiler/bytecode_compiler.c` compiles numeric AST expressions and a restricted
 whole-program subset into verified stack bytecode. The program subset supports
 `let` declarations, assignments to previously declared local variables, numeric
-expressions, and `show`. The VM returns the value of the last `show`; it does not
+expressions, `show`, numeric comparisons, `if`/`else`, and `while` loops. The VM returns the value of the last `show`; it does not
 yet reproduce BAL console output or formatting. Locals are assigned bounded VM
 slots, and the compiler rejects duplicate declarations, unknown variables,
 unsupported statements, strings, comparisons and unsupported expressions.
 `tests/test_bytecode_compiler.sh` exercises source-to-VM arithmetic, variable
-loads/stores, reassignment, and rejection cases.
+loads/stores, reassignment, comparison, conditional branches, loops, and rejection
+cases. The VM enforces a hard instruction-step budget to prevent runaway loops.
 
 ## Planned instruction families
 
 - Values: constants, nil, booleans, strings, pop, duplicate.
 - Locals and globals: load/store local (initial local-slot support is implemented), load/store global.
 - Arithmetic and comparison: numeric operators, equality and ordering.
-- Control flow: unconditional jump, conditional jump, loop back-edge.
+- Control flow: unconditional and conditional jumps (implemented), loop back-edge (implemented).
 - Calls: call, return, closure creation and upvalue access.
 - Collections: array/map creation, indexing and mutation.
 - Objects: property access, method calls and construction.
@@ -78,7 +80,8 @@ observable outputs and errors will be compared.
 2. **Verifier:** instruction validation and stack-effect analysis.
 3. **AST compiler:** numeric expressions, local variables, assignments and `show`
    result capture. (Initial restricted subset implemented.)
-4. **Control flow:** conditionals and loops.
+4. **Control flow:** numeric comparisons, `if`/`else`, and `while` loops. (Initial
+   restricted subset implemented.)
 5. **Functions:** calls, frames, returns and recursion.
 6. **Value model:** strings, collections and object references.
 7. **Parity gate:** run the full conformance suite against both engines for the

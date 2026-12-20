@@ -111,12 +111,15 @@ int main(void) {
     if (!run_expression("show((8 - 3) * 2)\n", 10.0)) return 1;
     if (!run_expression("show(-4 + +6 / 2)\n", -1.0)) return 1;
     if (!run_expression("show(20 / (2 + 3))\n", 4.0)) return 1;
-    if (!rejects_expression("show(1 < 2)\n")) return 1;
+    if (!run_expression("show(1 < 2)\n", 1.0)) return 1;
     if (!rejects_expression("show(name + 2)\n")) return 1;
     if (!run_program("let x = 10\nlet y = 5\nx = x + y * 2\nshow(x)\n", 20.0)) return 1;
     if (!run_program("let total = 3\ntotal = total * total\nshow(total - 1)\n", 8.0)) return 1;
-    if (!rejects_program("let x = 1\nshow(y)\n")) return 1;
-    if (!rejects_program("x = 3\nshow(x)\n")) return 1;
+    if (!rejects_program("let x = 1\nshow(y)\n")) { puts("reject unknown local failed"); return 1; }
+    if (!rejects_program("x = 3\nshow(x)\n")) { puts("reject unknown assignment failed"); return 1; }
+    if (!run_program("let x = 4\nif x > 2 {\n show(11)\n} else {\n show(22)\n}\n", 11.0)) return 1;
+    if (!run_program("let x = 1\nwhile x < 4 {\n x = x + 1\n}\nshow(x)\n", 4.0)) return 1;
+    if (!run_program("let x = 5\nif x == 4 {\n show(1)\n} else {\n show(9)\n}\n", 9.0)) return 1;
     puts("BAL AST-to-bytecode compiler and local variable tests passed.");
     return 0;
 }
