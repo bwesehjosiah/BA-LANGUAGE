@@ -15,4 +15,8 @@ int bal_bytecode_compile_expression(const BalAstNode *expression,
                                     BalBytecode *program,
                                     BalBytecodeCompileError *error);
 
+/* Compile let/assignment/show statements with numeric local variables. */
+int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
+                                 BalBytecodeCompileError *error);
+
 #endif

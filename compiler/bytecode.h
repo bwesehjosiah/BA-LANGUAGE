@@ -6,6 +6,7 @@
 #define BAL_BC_MAX_INSTRUCTIONS 1024
 #define BAL_BC_MAX_CONSTANTS 256
 #define BAL_BC_MAX_STACK 256
+#define BAL_BC_MAX_LOCALS 128
 
 typedef enum {
     BAL_BC_CONSTANT = 0,
@@ -14,6 +15,8 @@ typedef enum {
     BAL_BC_MULTIPLY,
     BAL_BC_DIVIDE,
     BAL_BC_NEGATE,
+    BAL_BC_LOAD_LOCAL,
+    BAL_BC_STORE_LOCAL,
     BAL_BC_RETURN
 } BalOpcode;
 
@@ -27,6 +30,7 @@ typedef struct {
     size_t instruction_count;
     double constants[BAL_BC_MAX_CONSTANTS];
     size_t constant_count;
+    size_t local_count;
 } BalBytecode;
 
 typedef struct {

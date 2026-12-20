@@ -15,32 +15,32 @@
 ## Initial prototype
 
 `compiler/bytecode.h` and `compiler/bytecode.c` define a small numeric stack
-machine. The current instruction set supports constants, addition, subtraction,
-multiplication, division, unary negation and return. A verifier checks instruction
+machine. The current instruction set supports constants, local-variable loads and stores,
+addition, subtraction, multiplication, division, unary negation and return. A verifier checks instruction
 and constant bounds, stack effects, return shape and unreachable instructions
-before execution. The VM has bounded instruction, constant and operand-stack
+before execution. The VM has bounded instruction, constant, local-slot and operand-stack
 storage, and reports invalid constant indices, stack underflow, division by zero,
 missing return and malformed instruction streams.
 
-This prototype is intentionally not a complete BAL VM. It does not yet execute
-variables, functions, branches, loops, strings, arrays, maps, objects, modules,
-exceptions or garbage-collected values.
+This prototype is intentionally not a complete BAL VM. It does not yet execute functions, branches, loops, strings, arrays, maps,
+objects, modules, exceptions or garbage-collected values.
 
 ## AST-to-bytecode expression compiler
 
-`compiler/bytecode_compiler.c` compiles numeric AST expressions into verified
-stack bytecode. The supported subset is numeric literals, unary plus/minus, and
-the four arithmetic operators. Operator precedence and parentheses come from
-the existing BAL parser. Unsupported AST nodes and comparison operators are
-rejected rather than silently miscompiled. This is expression-level compilation
-only: whole programs, variables, assignments, and `show` statements are not yet
-compiled into VM instructions. `tests/test_bytecode_compiler.sh` exercises the
-pipeline from BAL source through lexer, parser, compiler, verifier, and VM.
+`compiler/bytecode_compiler.c` compiles numeric AST expressions and a restricted
+whole-program subset into verified stack bytecode. The program subset supports
+`let` declarations, assignments to previously declared local variables, numeric
+expressions, and `show`. The VM returns the value of the last `show`; it does not
+yet reproduce BAL console output or formatting. Locals are assigned bounded VM
+slots, and the compiler rejects duplicate declarations, unknown variables,
+unsupported statements, strings, comparisons and unsupported expressions.
+`tests/test_bytecode_compiler.sh` exercises source-to-VM arithmetic, variable
+loads/stores, reassignment, and rejection cases.
 
 ## Planned instruction families
 
 - Values: constants, nil, booleans, strings, pop, duplicate.
-- Locals and globals: load/store local, load/store global.
+- Locals and globals: load/store local (initial local-slot support is implemented), load/store global.
 - Arithmetic and comparison: numeric operators, equality and ordering.
 - Control flow: unconditional jump, conditional jump, loop back-edge.
 - Calls: call, return, closure creation and upvalue access.
@@ -76,7 +76,8 @@ observable outputs and errors will be compared.
 1. **Numeric prototype:** instruction representation, arithmetic execution and
    unit tests. (Started.)
 2. **Verifier:** instruction validation and stack-effect analysis.
-3. **AST compiler:** compile numeric expressions and simple local variables.
+3. **AST compiler:** numeric expressions, local variables, assignments and `show`
+   result capture. (Initial restricted subset implemented.)
 4. **Control flow:** conditionals and loops.
 5. **Functions:** calls, frames, returns and recursion.
 6. **Value model:** strings, collections and object references.

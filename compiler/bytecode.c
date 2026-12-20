@@ -29,6 +29,8 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_MULTIPLY: return "MULTIPLY";
         case BAL_BC_DIVIDE: return "DIVIDE";
         case BAL_BC_NEGATE: return "NEGATE";
+        case BAL_BC_LOAD_LOCAL: return "LOAD_LOCAL";
+        case BAL_BC_STORE_LOCAL: return "STORE_LOCAL";
         case BAL_BC_RETURN: return "RETURN";
         default: return "UNKNOWN";
     }
@@ -50,6 +52,8 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
         return set_error(error, error_size, "instruction count exceeds limit");
     if (program->constant_count > BAL_BC_MAX_CONSTANTS)
         return set_error(error, error_size, "constant count exceeds limit");
+    if (program->local_count > BAL_BC_MAX_LOCALS)
+        return set_error(error, error_size, "local count exceeds limit");
 
     for (size_t ip = 0; ip < program->instruction_count; ++ip) {
         const BalInstruction instruction = program->instructions[ip];
@@ -60,6 +64,20 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
                     (size_t)instruction.operand >= program->constant_count)
                     return set_error(error, error_size, "constant index out of range");
                 stack_depth++;
+                break;
+
+            case BAL_BC_LOAD_LOCAL:
+                if (instruction.operand < 0 || (size_t)instruction.operand >= program->local_count)
+                    return set_error(error, error_size, "local index out of range");
+                stack_depth++;
+                break;
+
+            case BAL_BC_STORE_LOCAL:
+                if (instruction.operand < 0 || (size_t)instruction.operand >= program->local_count)
+                    return set_error(error, error_size, "local index out of range");
+                if (stack_depth < 1)
+                    return set_error(error, error_size, "operand stack underflow");
+                stack_depth--;
                 break;
 
             case BAL_BC_NEGATE:
@@ -96,6 +114,7 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
 
 int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     double stack[BAL_BC_MAX_STACK];
+    double locals[BAL_BC_MAX_LOCALS] = {0};
     size_t stack_count = 0;
 
     if (result) {
@@ -116,6 +135,14 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
 
             case BAL_BC_NEGATE:
                 stack[stack_count - 1] = -stack[stack_count - 1];
+                break;
+
+            case BAL_BC_LOAD_LOCAL:
+                stack[stack_count++] = locals[instruction.operand];
+                break;
+
+            case BAL_BC_STORE_LOCAL:
+                locals[instruction.operand] = stack[--stack_count];
                 break;
 
             case BAL_BC_ADD:

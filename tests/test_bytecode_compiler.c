@@ -67,6 +67,45 @@ static int rejects_expression(const char *source) {
     return rejected;
 }
 
+static int run_program(const char *source, double expected) {
+    BalTokenList tokens = {0};
+    BalAstNode *root = NULL;
+    BalParseError parse_error;
+    BalBytecodeCompileError compile_error;
+    BalBytecode program;
+    BalVmResult result;
+    BalLexError lex_error;
+    if (!bal_lex(source, &tokens, &lex_error)) return 0;
+    if (!bal_parse(&tokens, &root, &parse_error)) {
+        fprintf(stderr, "program parse failed: %s\n", parse_error.message);
+        bal_tokens_free(&tokens);
+        return 0;
+    }
+    int compiled = bal_bytecode_compile_program(root, &program, &compile_error);
+    if (!compiled) fprintf(stderr, "program compile failed: %s\n", compile_error.message);
+    int ok = compiled && bal_vm_execute(&program, &result) &&
+             fabs(result.value - expected) < 1e-10;
+    if (!ok) fprintf(stderr, "program VM mismatch (got %.12g)\n", result.value);
+    bal_ast_free(root);
+    bal_tokens_free(&tokens);
+    return ok;
+}
+
+static int rejects_program(const char *source) {
+    BalTokenList tokens = {0};
+    BalAstNode *root = NULL;
+    BalParseError parse_error;
+    BalBytecodeCompileError compile_error;
+    BalBytecode program;
+    BalLexError lex_error;
+    if (!bal_lex(source, &tokens, &lex_error)) return 0;
+    if (!bal_parse(&tokens, &root, &parse_error)) { bal_tokens_free(&tokens); return 0; }
+    int rejected = !bal_bytecode_compile_program(root, &program, &compile_error);
+    bal_ast_free(root);
+    bal_tokens_free(&tokens);
+    return rejected;
+}
+
 int main(void) {
     if (!run_expression("show(1 + 2 * 3)\n", 7.0)) return 1;
     if (!run_expression("show((8 - 3) * 2)\n", 10.0)) return 1;
@@ -74,6 +113,10 @@ int main(void) {
     if (!run_expression("show(20 / (2 + 3))\n", 4.0)) return 1;
     if (!rejects_expression("show(1 < 2)\n")) return 1;
     if (!rejects_expression("show(name + 2)\n")) return 1;
-    puts("BAL AST-to-bytecode expression compiler tests passed.");
+    if (!run_program("let x = 10\nlet y = 5\nx = x + y * 2\nshow(x)\n", 20.0)) return 1;
+    if (!run_program("let total = 3\ntotal = total * total\nshow(total - 1)\n", 8.0)) return 1;
+    if (!rejects_program("let x = 1\nshow(y)\n")) return 1;
+    if (!rejects_program("x = 3\nshow(x)\n")) return 1;
+    puts("BAL AST-to-bytecode compiler and local variable tests passed.");
     return 0;
 }
