@@ -281,15 +281,24 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
             if (!bal_bytecode_emit(program, BAL_BC_OBJECT_NEW, 0) ||
                 !bal_bytecode_emit(program, BAL_BC_OBJECT_SET_CLASS, (int)class_index))
                 return compile_error(error, "bytecode instruction limit exceeded");
+            size_t argc = 0; for (const BalAstNode *a = args->child; a; a = a->next) argc++;
             const BalAstNode *initializer = NULL;
             int constructor_class = (int)class_index;
             while (constructor_class >= 0 && !initializer) {
                 const BalAstNode *constructor_body = class_body_node((size_t)constructor_class);
-                for (const BalAstNode *member = constructor_body ? constructor_body->child : NULL; member; member = member->next)
-                    if (member->kind == BAL_N_FUNCTION && member->child &&
-                        member->child->token.length == 4 && memcmp(member->child->token.start, "init", 4) == 0) {
-                        initializer = member; break;
-                    }
+                int declares_constructor = 0;
+                for (const BalAstNode *member = constructor_body ? constructor_body->child : NULL; member; member = member->next) {
+                    if (member->kind != BAL_N_FUNCTION || !member->child ||
+                        member->child->token.length != 4 || memcmp(member->child->token.start, "init", 4) != 0) continue;
+                    declares_constructor = 1;
+                    for (size_t fi = 0; fi < compiled_function_count; ++fi)
+                        if (compiled_functions[fi] == member && compiled_function_arities[fi] == argc + 1) {
+                            initializer = member; break;
+                        }
+                    if (initializer) break;
+                }
+                if (!initializer && declares_constructor)
+                    return compile_error(error, "no matching constructor overload for supplied arguments");
                 if (!initializer) constructor_class = parent_class_index((size_t)constructor_class);
             }
             size_t class_chain[BAL_BC_MAX_FUNCTIONS], chain_count = 0;
@@ -320,7 +329,6 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
                     return error && error->message[0] ? 0 : compile_error(error, "class field initialization emission failed");
                 }
             }
-            size_t argc = 0; for (const BalAstNode *a = args->child; a; a = a->next) argc++;
             if (initializer) {
                 size_t fn_index = compiled_function_count;
                 for (size_t i = 0; i < compiled_function_count; ++i)
@@ -638,22 +646,26 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
                 return compile_error(error, "bytecode class methods must be concrete instance methods");
             if (compiled_function_count >= BAL_BC_MAX_FUNCTIONS)
                 return compile_error(error, "bytecode function limit exceeded");
+            size_t declared_arity = method->is_static ? 0 : 1;
+            for (const BalAstNode *param = params->child; param; param = param->next) declared_arity++;
             for (size_t i = 0; i < compiled_function_count; ++i)
                 if (same_name(compiled_function_names[i], method_name->token)) {
                     int is_init = method_name->token.length == 4 && memcmp(method_name->token.start, "init", 4) == 0;
                     if (!compiled_function_is_method[i]) return compile_error(error, "duplicate bytecode function or method name");
-                    if (is_init) continue;
+                    if (is_init) {
+                        if (compiled_function_owner[i] == c && compiled_function_arities[i] == declared_arity)
+                            return compile_error(error, "duplicate constructor overload signature");
+                        continue;
+                    }
                     int ancestor = parent_class_index(c);
                     int inherited_override = 0;
                     while (ancestor >= 0) { if ((size_t)ancestor == compiled_function_owner[i]) { inherited_override = 1; break; } ancestor = parent_class_index((size_t)ancestor); }
                     if (!inherited_override) return compile_error(error, "duplicate bytecode method name outside an inheritance chain");
                 }
-            size_t arity = method->is_static ? 0 : 1;
-            for (const BalAstNode *param = params->child; param; param = param->next) {
+            size_t arity = declared_arity;
+            for (const BalAstNode *param = params->child; param; param = param->next)
                 for (const BalAstNode *prior = params->child; prior != param; prior = prior->next)
                     if (same_name(prior->token, param->token)) return compile_error(error, "duplicate method parameter");
-                arity++;
-            }
             compiled_functions[compiled_function_count] = method;
             compiled_function_names[compiled_function_count] = method_name->token;
             compiled_function_arities[compiled_function_count] = arity;
