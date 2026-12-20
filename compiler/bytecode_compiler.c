@@ -76,6 +76,23 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
                compile_error(error, "bytecode instruction limit exceeded");
     }
 
+    if (node->kind == BAL_N_MEMBER) {
+        const BalAstNode *receiver = node->child;
+        const BalAstNode *property = receiver ? receiver->next : NULL;
+        if (!receiver || !property || property->kind != BAL_N_IDENTIFIER || property->next)
+            return compile_error(error, "malformed object property access");
+        char key[BAL_BC_MAX_STRING];
+        if (!property->token.start || property->token.length == 0 || property->token.length >= sizeof(key))
+            return compile_error(error, "invalid object property name");
+        memcpy(key, property->token.start, property->token.length); key[property->token.length] = '\0';
+        int constant = bal_bytecode_add_string(program, key);
+        if (constant < 0 || !emit_expression(receiver, program, locals, error) ||
+            !bal_bytecode_emit(program, BAL_BC_STRING_CONSTANT, constant) ||
+            !bal_bytecode_emit(program, BAL_BC_OBJECT_GET, 0))
+            return error && error->message[0] ? 0 : compile_error(error, "bytecode property access emission failed");
+        return 1;
+    }
+
     if (node->kind == BAL_N_INDEX) {
         const BalAstNode *array = node->child;
         const BalAstNode *index = array ? array->next : NULL;
@@ -239,6 +256,24 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if(slot<0) return compile_error(error,"duplicate variable or local limit exceeded");
             if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
                 return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
+        } else if (statement->kind == BAL_N_MEMBER_ASSIGN) {
+            const BalAstNode *target = statement->child;
+            const BalAstNode *value = target ? target->next : NULL;
+            const BalAstNode *receiver = target && target->kind == BAL_N_MEMBER ? target->child : NULL;
+            const BalAstNode *property = receiver ? receiver->next : NULL;
+            char key[BAL_BC_MAX_STRING];
+            if (!target || target->kind != BAL_N_MEMBER || !receiver || !property ||
+                property->kind != BAL_N_IDENTIFIER || property->next || !value || value->next ||
+                !property->token.start || property->token.length == 0 || property->token.length >= sizeof(key))
+                return compile_error(error, "malformed object property assignment");
+            memcpy(key, property->token.start, property->token.length); key[property->token.length] = '\0';
+            int constant = bal_bytecode_add_string(program, key);
+            if (constant < 0 || !emit_expression(receiver, program, locals, error) ||
+                !bal_bytecode_emit(program, BAL_BC_STRING_CONSTANT, constant) ||
+                !emit_expression(value, program, locals, error) ||
+                !bal_bytecode_emit(program, BAL_BC_OBJECT_SET, 0))
+                return error && error->message[0] ? 0 : compile_error(error, "bytecode property assignment emission failed");
+            if (!bal_bytecode_emit(program, BAL_BC_POP, 0)) return compile_error(error, "bytecode instruction limit exceeded");
         } else if (statement->kind == BAL_N_INDEX_ASSIGN) {
             const BalAstNode *target = statement->child;
             const BalAstNode *value = target ? target->next : NULL;
