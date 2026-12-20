@@ -22,6 +22,8 @@ static const BalAstNode *compiled_classes[BAL_BC_MAX_FUNCTIONS];
 static BalToken compiled_class_names[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_class_count;
 static const BalAstNode *compiled_program_root;
+static char repeat_local_names[BAL_BC_MAX_LOCALS][40];
+static size_t repeat_local_name_count;
 
 static int compile_error(BalBytecodeCompileError *error, const char *message) {
     if (error) snprintf(error->message, sizeof(error->message), "%s", message);
@@ -491,8 +493,10 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
                     compile_error(error, "bytecode instruction limit exceeded");
         } else if(statement->kind==BAL_N_ASSIGN) {
             const BalAstNode *value=statement->child; int slot=find_local(locals,statement->token);
-            if(slot<0) return compile_error(error,"assignment to unknown local variable");
             if(!value||value->next) return compile_error(error,"malformed variable assignment");
+            /* Friendly assignment creates a local on first use, then updates it. */
+            if(slot<0) slot=add_local(locals,statement->token);
+            if(slot<0) return compile_error(error,"bytecode local limit exceeded");
             if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
                 return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
         } else if (statement->kind == BAL_N_EXPRESSION) {
@@ -530,6 +534,41 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
                 if(!emit_statements(else_block->child,program,locals,error)) return 0;
                 program->instructions[end_jump].operand=(int)program->instruction_count;
             } else program->instructions[false_jump].operand=(int)program->instruction_count;
+        } else if (statement->kind == BAL_N_REPEAT) {
+            const BalAstNode *count = statement->child;
+            const BalAstNode *body = count ? count->next : NULL;
+            if (!count || !body || body->kind != BAL_N_BLOCK || body->next)
+                return compile_error(error, "malformed repeat statement");
+            if (repeat_local_name_count >= BAL_BC_MAX_LOCALS)
+                return compile_error(error, "repeat loop local limit exceeded");
+            char *hidden_name = repeat_local_names[repeat_local_name_count];
+            snprintf(hidden_name, 40, "__bal_repeat_%zu", repeat_local_name_count++);
+            BalToken hidden_token = {.type=BAL_T_IDENTIFIER, .start=hidden_name,
+                                     .length=strlen(hidden_name), .line=0, .column=0};
+            int counter_slot = add_local(locals, hidden_token);
+            if (counter_slot < 0) return compile_error(error, "repeat loop local allocation failed");
+            if (!emit_expression(count, program, locals, error) ||
+                !bal_bytecode_emit(program, BAL_BC_REPEAT_CHECK, 0) ||
+                !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, counter_slot))
+                return error && error->message[0] ? 0 : compile_error(error, "repeat count emission failed");
+            size_t loop_start = program->instruction_count;
+            int zero = bal_bytecode_add_constant(program, 0.0);
+            int one = bal_bytecode_add_constant(program, 1.0);
+            if (zero < 0 || one < 0 ||
+                !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, counter_slot) ||
+                !bal_bytecode_emit(program, BAL_BC_CONSTANT, zero) ||
+                !bal_bytecode_emit(program, BAL_BC_GREATER, 0))
+                return compile_error(error, "repeat loop condition emission failed");
+            size_t exit_jump = program->instruction_count;
+            if (!bal_bytecode_emit(program, BAL_BC_JUMP_IF_FALSE, 0) ||
+                !emit_statements(body->child, program, locals, error) ||
+                !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, counter_slot) ||
+                !bal_bytecode_emit(program, BAL_BC_CONSTANT, one) ||
+                !bal_bytecode_emit(program, BAL_BC_SUBTRACT, 0) ||
+                !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, counter_slot) ||
+                !bal_bytecode_emit(program, BAL_BC_JUMP, (int)loop_start))
+                return error && error->message[0] ? 0 : compile_error(error, "repeat loop body emission failed");
+            program->instructions[exit_jump].operand = (int)program->instruction_count;
         } else if(statement->kind==BAL_N_WHILE) {
             const BalAstNode *condition=statement->child;
             const BalAstNode *body=condition?condition->next:NULL;
@@ -561,6 +600,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         return compile_error(error, "expected a BAL program or block");
     bal_bytecode_init(program);
     compiled_function_count = 0;
+    repeat_local_name_count = 0;
     compiled_program_root = root;
 
     /* Collect declarations first so calls may be forward or recursive. */

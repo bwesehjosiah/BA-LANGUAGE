@@ -39,7 +39,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_CLASS_STATIC_OBJECT) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_REPEAT_CHECK) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -94,6 +94,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_METHOD_CALL: return "METHOD_CALL";
         case BAL_BC_STATIC_METHOD_CALL: return "STATIC_METHOD_CALL";
         case BAL_BC_CLASS_STATIC_OBJECT: return "CLASS_STATIC_OBJECT";
+        case BAL_BC_REPEAT_CHECK: return "REPEAT_CHECK";
         default: return "UNKNOWN";
     }
 }
@@ -119,7 +120,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_CLASS_STATIC_OBJECT)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_REPEAT_CHECK)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -157,6 +158,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
                 break;
             case BAL_BC_ARRAY_LENGTH:
             case BAL_BC_MAP_KEYS:
+            case BAL_BC_REPEAT_CHECK:
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
                 break;
             case BAL_BC_POP:
@@ -398,6 +400,16 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
         size_t local_count = frame_count == 0 ? main_locals :
             program->functions[frames[frame_count].function_index].local_count;
         switch (in.opcode) {
+            case BAL_BC_REPEAT_CHECK:
+                if (stack_count < 1 || stack[stack_count - 1].type != BAL_VM_NUMBER ||
+                    !isfinite(stack[stack_count - 1].number) ||
+                    stack[stack_count - 1].number < 0 ||
+                    stack[stack_count - 1].number > 100000 ||
+                    floor(stack[stack_count - 1].number) != stack[stack_count - 1].number) {
+                    snprintf(result->error, sizeof(result->error), "%s", "repeat count must be a whole number from 0 to 100000");
+                    return 0;
+                }
+                break;
             case BAL_BC_CONSTANT:
                 stack[stack_count].type = BAL_VM_NUMBER;
                 stack[stack_count].number = program->constants[in.operand];
