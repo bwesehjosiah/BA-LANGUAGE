@@ -10,4 +10,14 @@ printf '%s\n' "$output"
 printf '%s\n' "$output" | grep -qx '19'
 printf '%s\n' "$output" | grep -qx '30'
 
-echo "BAL function tests passed."
+cat > "${TMPDIR:-/tmp}/bal-arrow-functions.bal" <<'BAL'
+function square(number) => number * number
+function add(a, b) => a + b
+show(square(5))
+show(add(10, 7))
+BAL
+arrow_output="$("${TMPDIR:-/tmp}/bal-test" "${TMPDIR:-/tmp}/bal-arrow-functions.bal")"
+printf '%s\n' "$arrow_output" | grep -qx '25'
+printf '%s\n' "$arrow_output" | grep -qx '17'
+
+echo "BAL function tests passed (including arrow functions)."

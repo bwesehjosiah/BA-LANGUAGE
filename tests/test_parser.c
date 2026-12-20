@@ -19,6 +19,8 @@ int main(void){
  " value = value - 1\n"
  "}\n";
  if(!check(valid,1))return 1;
+ if(!check("function square(n) => n * n\nshow(square(5))\n",1))return 1;
+ if(!check("function broken(n) => n +\n",0))return 1;
  if(!check("let = 4\n",0))return 1;
  if(!check("show(1 + )\n",0))return 1;
  if(!check("if 1 > 0 {\n show(1)\n",0))return 1;

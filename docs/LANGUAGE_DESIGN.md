@@ -8,6 +8,22 @@
 
 BA LANGUAGE is an independent, general-purpose programming language. Its syntax and runtime are designed around reusable language features, not individual applications. The implementation is currently written in C and uses a lexer, recursive-descent parser, AST and AST runtime.
 
+## Concise functions
+
+BAL supports expression-bodied functions with the `=>` arrow. The expression is
+returned automatically, making small functions shorter without changing the
+semantics of ordinary block-bodied functions:
+
+```bal
+function square(number) => number * number
+function add(a, b) => a + b
+
+show(square(5))
+show(add(10, 7))
+```
+
+Use a normal `{ ... }` function body when a function needs multiple statements.
+
 ## Design principles
 
 1. **General-purpose first** — application behavior belongs in BAL programs and libraries, not hardcoded compiler branches.
