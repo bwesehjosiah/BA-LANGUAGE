@@ -241,24 +241,24 @@ function echo(value: string): string => value
 
 The bytecode VM validates annotated arguments when functions and methods are called, and validates explicit return values. It also reports a runtime error if a function with a declared return type reaches its implicit end without returning a value. Supported annotations include built-in value types and specific enum names.
 
-Named functions support one generic type parameter, including its use inside
-nested collection annotations:
+Named functions and methods support up to eight generic type parameters,
+including their use inside nested collection annotations:
 
 ```bal
 function identity<T>(value: T): T { return value }
 function first<T>(items: array<T>): T { return items[0] }
 function nested<T>(items: array<array<T>>): array<T> { return items[0] }
+function choose<T, U>(first: T, second: U): U { return second }
 ```
 
-The bytecode VM infers the generic type from supplied arguments on each call,
-checks that repeated occurrences of the type variable resolve consistently,
-and validates the return value against the inferred type. Inference descends
+The bytecode VM infers each generic type from supplied arguments on every call,
+checks that repeated occurrences of each type variable resolve consistently,
+and validates the return value against the inferred types. Inference descends
 through array element types, including nested arrays, and applies inferred
 concrete element annotations to non-empty collections. Empty collections do
 not provide an element type to infer. This is runtime inference rather than a
-compile-time static type system. Generic declarations currently support one
-type parameter; explicit type arguments, generic constraints, and generic map
-value inference are not implemented.
+compile-time static type system. Explicit type arguments, generic constraints,
+and generic map-value inference are not implemented.
 
 ## Typed class fields
 

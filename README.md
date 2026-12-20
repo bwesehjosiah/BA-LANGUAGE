@@ -283,20 +283,22 @@ function echo(value: string): string => value
 
 The bytecode VM enforces argument types, return types, and missing returns.
 
-Named functions also accept one generic type parameter. The VM infers its
-concrete runtime type from arguments, enforces consistency across repeated uses
-of `T`, checks the return value against that inferred type, and propagates
-inferred element types into non-empty typed arrays. This is runtime inference,
-not compile-time static typing.
+Named functions and methods accept up to eight generic type parameters. The VM
+infers each concrete runtime type from arguments, enforces consistency across
+repeated uses of each parameter, checks the return value against the inferred
+types, and propagates inferred element types into non-empty typed arrays. This
+is runtime inference, not compile-time static typing.
 
 ```bal
 function identity<T>(value: T): T { return value }
 function first<T>(items: array<T>): T { return items[0] }
 function wrap<T>(value: T): array<T> { return [value] }
+function choose<T, U>(first: T, second: U): U { return second }
 
 show(identity("BAL"))
 show(first([10, 20, 30]))
 show(wrap("Josiah"))
+show(choose("answer", 42))
 ```
 
 ### Typed class fields

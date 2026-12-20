@@ -47,7 +47,7 @@ show(0)
 invalid(7)
 BAL
 if "$TMP" "$SRC" >"$SRC.out" 2>&1; then echo 'generic return type mismatch unexpectedly succeeded' >&2; exit 1; fi
-grep -q 'function return requires $T' "$SRC.out"
+grep -q 'function return requires number' "$SRC.out"
 cat > "$SRC" <<'BAL'
 function add_bad<T>(items: array<T>): array<T> {
     items.add("wrong")

@@ -20,7 +20,7 @@ typedef struct {
     size_t function_index;
     BalVmValue locals[BAL_BC_MAX_LOCALS];
     int closure_id;
-    char generic_binding[100];
+    char generic_bindings[8][32];
 } BalVmFrame;
 typedef struct { size_t function_index; BalVmValue captured; } BalVmClosure;
 typedef struct { size_t target, stack_count, frame_count; int local_slot; } BalVmHandler;
@@ -534,40 +534,47 @@ static const char *vm_generic_value_type(const BalVmValue *value) {
 static int vm_infer_generic_type(const BalVmValue *value, const char *expected,
                                  const BalVmArray *arrays, size_t array_count,
                                  const BalVmMap *maps, size_t map_count,
-                                 char *binding, size_t binding_size, unsigned depth) {
+                                 char bindings[8][32], unsigned depth) {
     if (!value || !expected || depth > 32) return 0;
     if (expected[0] == '$' && expected[1]) {
-        const char *actual = vm_generic_value_type(value);
-        if (!actual) return 0;
-        if (binding[0]) return strcmp(binding, actual) == 0;
-        snprintf(binding, binding_size, "%s", actual);
-        return 1;
+        size_t n=1; while ((expected[n]>='a'&&expected[n]<='z')||(expected[n]>='A'&&expected[n]<='Z')||(expected[n]>='0'&&expected[n]<='9')||expected[n]=='_') n++;
+        char name[32]; if(n>=sizeof(name)) return 0; memcpy(name,expected+1,n-1); name[n-1]=0;
+        size_t slot=8; for(size_t i=0;i<8;i++) if(bindings[i][0] && strcmp(bindings[i],name)==0) {slot=i;break;}
+        /* Bindings are stored as name:type in each slot. */
+        for(size_t i=0;i<8;i++) { char *sep=strchr(bindings[i],':'); if(sep && (size_t)(sep-bindings[i])==strlen(name) && strncmp(bindings[i],name,strlen(name))==0) {slot=i;break;} }
+        if(slot==8) for(size_t i=0;i<8;i++) if(!bindings[i][0]) {slot=i;break;}
+        if(slot==8) return 0;
+        const char *actual=vm_generic_value_type(value); if(!actual) return 0;
+        char *sep=strchr(bindings[slot],':');
+        if(sep) return strcmp(sep+1,actual)==0;
+        snprintf(bindings[slot],32,"%s:%s",name,actual); return 1;
     }
     if (strncmp(expected, "array<", 6) == 0) {
-        size_t n = strlen(expected);
-        if (n < 8 || expected[n - 1] != '>' || value->type != BAL_VM_ARRAY || value->array_id < 0 || (size_t)value->array_id >= array_count) return 0;
-        char inner[100]; size_t len = n - 7;
-        if (!len || len >= sizeof(inner)) return 0;
-        memcpy(inner, expected + 6, len); inner[len] = 0;
-        const BalVmArray *array = &arrays[value->array_id];
-        for (size_t i = 0; i < array->count; ++i)
-            if (!vm_infer_generic_type(&array->items[i], inner, arrays, array_count, maps, map_count, binding, binding_size, depth + 1)) return 0;
+        size_t n=strlen(expected); if(n<8||expected[n-1]!='>'||value->type!=BAL_VM_ARRAY||value->array_id<0||(size_t)value->array_id>=array_count) return 0;
+        char inner[100]; size_t len=n-7; if(!len||len>=sizeof(inner)) return 0; memcpy(inner,expected+6,len); inner[len]=0;
+        const BalVmArray *array=&arrays[value->array_id];
+        for(size_t i=0;i<array->count;i++) if(!vm_infer_generic_type(&array->items[i],inner,arrays,array_count,maps,map_count,bindings,depth+1)) return 0;
         return 1;
     }
-    return vm_value_matches_collection_type(value, expected, arrays, array_count, maps, map_count, depth);
+    return vm_value_matches_collection_type(value,expected,arrays,array_count,maps,map_count,depth);
 }
 
-static void vm_resolve_generic_type(const char *expected, const char *binding, char *out, size_t capacity) {
-    if (!expected || !out || !capacity) return;
-    const char *marker = strchr(expected, '$');
-    if (!marker || !binding || !binding[0]) { snprintf(out, capacity, "%s", expected); return; }
-    const char *end = marker + 1;
-    while ((*end >= 'a' && *end <= 'z') || (*end >= 'A' && *end <= 'Z') || (*end >= '0' && *end <= '9') || *end == '_') end++;
-    size_t prefix = (size_t)(marker - expected);
-    if (prefix + strlen(binding) + strlen(end) + 1 > capacity) { snprintf(out, capacity, "%s", expected); return; }
-    memcpy(out, expected, prefix); out[prefix] = 0;
-    strncat(out, binding, capacity - strlen(out) - 1);
-    strncat(out, end, capacity - strlen(out) - 1);
+static void vm_resolve_generic_type(const char *expected, char bindings[8][32], char *out, size_t capacity) {
+    if(!expected||!out||!capacity) return;
+    snprintf(out,capacity,"%s",expected);
+    char result[100]; size_t w=0,n=strlen(expected);
+    for(size_t i=0;i<n;) {
+        if(expected[i]=='$') {
+            size_t j=i+1; while((expected[j]>='a'&&expected[j]<='z')||(expected[j]>='A'&&expected[j]<='Z')||(expected[j]>='0'&&expected[j]<='9')||expected[j]=='_') j++;
+            char name[32]; size_t nl=j-i-1; if(!nl||nl>=sizeof(name)) return; memcpy(name,expected+i+1,nl); name[nl]=0;
+            const char *actual=NULL;
+            for(size_t k=0;k<8;k++){char *sep=strchr(bindings[k],':');if(sep&&(size_t)(sep-bindings[k])==nl&&strncmp(bindings[k],name,nl)==0){actual=sep+1;break;}}
+            if(!actual) { if(w+j-i>=sizeof(result)) return; memcpy(result+w,expected+i,j-i);w+=j-i; }
+            else {size_t al=strlen(actual);if(w+al>=sizeof(result))return;memcpy(result+w,actual,al);w+=al;}
+            i=j;
+        } else {if(w+1>=sizeof(result))return;result[w++]=expected[i++];}
+    }
+    result[w]=0; snprintf(out,capacity,"%s",result);
 }
 
 static int vm_value_matches_collection_type(const BalVmValue *value, const char *expected,
@@ -842,10 +849,10 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     snprintf(result->error, sizeof(result->error), "%s method access denied: '%s'", fn->is_private ? "private" : "protected", program->strings[name_index]); goto vm_raise;
                 }
                 if (fn->arity != argc + 1) { snprintf(result->error, sizeof(result->error), "method '%s' argument count mismatch", program->strings[name_index]); goto vm_raise; }
-                char generic_binding[100] = {0};
+                char generic_binding[8][32] = {{0}};
                 for (size_t ai = 0; ai < argc; ++ai) {
                     int ti = fn->parameter_type_strings[ai + 1];
-                    if (ti >= 0 && ((size_t)ti >= program->string_count || !(strchr(program->strings[ti], '$') ? vm_infer_generic_type(&stack[base + ai + 1], program->strings[ti], arrays, array_count, maps, map_count, generic_binding, sizeof(generic_binding), 0) : vm_value_matches_collection_type(&stack[base + ai + 1], program->strings[ti], arrays, array_count, maps, map_count, 0)))) {
+                    if (ti >= 0 && ((size_t)ti >= program->string_count || !(strchr(program->strings[ti], '$') ? vm_infer_generic_type(&stack[base + ai + 1], program->strings[ti], arrays, array_count, maps, map_count, generic_binding, 0) : vm_value_matches_collection_type(&stack[base + ai + 1], program->strings[ti], arrays, array_count, maps, map_count, 0)))) {
                         snprintf(result->error, sizeof(result->error), "type error: parameter %zu of method '%s' requires %s.", ai + 1, program->strings[name_index], ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
                     }
                 }
@@ -856,7 +863,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); goto vm_raise; }
                 BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
                 callee->return_ip = ip + 1; callee->stack_base = base; callee->function_index = (size_t)method_index; callee->closure_id = -1;
-                snprintf(callee->generic_binding, sizeof(callee->generic_binding), "%s", generic_binding);
+                memcpy(callee->generic_bindings, generic_binding, sizeof(generic_binding));
                 for (size_t ai = 0; ai < fn->arity; ++ai) callee->locals[ai] = stack[base + ai];
                 stack_count = base; frame_count++; ip = fn->entry; continue;
             }
@@ -885,10 +892,10 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 }
                 if (fn->arity != argc) { snprintf(result->error, sizeof(result->error), "static method '%s' argument count mismatch", program->strings[name_index]); goto vm_raise; }
                 size_t arg_base = stack_count - argc;
-                char generic_binding[100] = {0};
+                char generic_binding[8][32] = {{0}};
                 for (size_t ai = 0; ai < argc; ++ai) {
                     int ti = fn->parameter_type_strings[ai];
-                    if (ti >= 0 && ((size_t)ti >= program->string_count || !(strchr(program->strings[ti], '$') ? vm_infer_generic_type(&stack[arg_base + ai], program->strings[ti], arrays, array_count, maps, map_count, generic_binding, sizeof(generic_binding), 0) : vm_value_matches_collection_type(&stack[arg_base + ai], program->strings[ti], arrays, array_count, maps, map_count, 0)))) {
+                    if (ti >= 0 && ((size_t)ti >= program->string_count || !(strchr(program->strings[ti], '$') ? vm_infer_generic_type(&stack[arg_base + ai], program->strings[ti], arrays, array_count, maps, map_count, generic_binding, 0) : vm_value_matches_collection_type(&stack[arg_base + ai], program->strings[ti], arrays, array_count, maps, map_count, 0)))) {
                         snprintf(result->error, sizeof(result->error), "type error: parameter %zu of static method '%s' requires %s.", ai + 1, program->strings[name_index], ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
                     }
                 }
@@ -900,7 +907,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 size_t base = stack_count - argc;
                 BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
                 callee->return_ip = ip + 1; callee->stack_base = base; callee->function_index = (size_t)method_index; callee->closure_id = -1;
-                snprintf(callee->generic_binding, sizeof(callee->generic_binding), "%s", generic_binding);
+                memcpy(callee->generic_bindings, generic_binding, sizeof(generic_binding));
                 for (size_t ai = 0; ai < argc; ++ai) callee->locals[ai] = stack[base + ai];
                 stack_count = base; frame_count++; ip = fn->entry; continue;
             }
@@ -1199,11 +1206,11 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     goto vm_raise;
                 }
                 size_t base = stack_count - fn->arity;
-                char generic_binding[100] = {0};
+                char generic_binding[8][32] = {{0}};
                 for (size_t ai = 0; ai < fn->arity; ++ai) {
                     int type_index = fn->parameter_type_strings[ai];
                     if (type_index >= 0 && ((size_t)type_index >= program->string_count ||
-                        !(strchr(program->strings[type_index], '$') ? vm_infer_generic_type(&stack[base + ai], program->strings[type_index], arrays, array_count, maps, map_count, generic_binding, sizeof(generic_binding), 0) : vm_value_matches_collection_type(&stack[base + ai], program->strings[type_index], arrays, array_count, maps, map_count, 0)))) {
+                        !(strchr(program->strings[type_index], '$') ? vm_infer_generic_type(&stack[base + ai], program->strings[type_index], arrays, array_count, maps, map_count, generic_binding, 0) : vm_value_matches_collection_type(&stack[base + ai], program->strings[type_index], arrays, array_count, maps, map_count, 0)))) {
                         snprintf(result->error, sizeof(result->error), "type error: parameter %zu of function requires %s.", ai + 1,
                                  type_index >= 0 && (size_t)type_index < program->string_count ? program->strings[type_index] : "valid type");
                         goto vm_raise;
@@ -1219,7 +1226,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 callee->stack_base = base;
                 callee->function_index = (size_t)in.operand;
                 callee->closure_id = -1;
-                snprintf(callee->generic_binding, sizeof(callee->generic_binding), "%s", generic_binding);
+                memcpy(callee->generic_bindings, generic_binding, sizeof(generic_binding));
                 for (size_t i = 0; i < fn->arity; ++i)
                     callee->locals[i] = stack[base + i];
                 stack_count = base;
@@ -1236,11 +1243,12 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                                  (size_t)ti < program->string_count ? program->strings[ti] : "a valid type"); goto vm_raise;
                     }
                     char resolved_return[100];
-                    if (ti >= 0) vm_resolve_generic_type(program->strings[ti], frames[frame_count].generic_binding, resolved_return, sizeof(resolved_return));
-                    if (ti >= 0 && ((size_t)ti >= program->string_count || (strchr(program->strings[ti], '$') ? !vm_infer_generic_type(&stack[stack_count - 1], program->strings[ti], arrays, array_count, maps, map_count, frames[frame_count].generic_binding, sizeof(frames[frame_count].generic_binding), 0) : !vm_value_matches_collection_type(&stack[stack_count - 1], program->strings[ti], arrays, array_count, maps, map_count, 0)))) {
-                        snprintf(result->error, sizeof(result->error), "type error: function return requires %s.", ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
+                    if (ti >= 0 && (size_t)ti >= program->string_count) { snprintf(result->error,sizeof(result->error),"invalid generic return metadata"); goto vm_raise; }
+                    if (ti >= 0) vm_resolve_generic_type(program->strings[ti], frames[frame_count].generic_bindings, resolved_return, sizeof(resolved_return));
+                    if (ti >= 0 && !(strchr(program->strings[ti], '$') ? vm_infer_generic_type(&stack[stack_count - 1], program->strings[ti], arrays, array_count, maps, map_count, frames[frame_count].generic_bindings, 0) : vm_value_matches_collection_type(&stack[stack_count - 1], program->strings[ti], arrays, array_count, maps, map_count, 0))) {
+                        snprintf(result->error, sizeof(result->error), "type error: function return requires %s.", resolved_return); goto vm_raise;
                     }
-                    if (ti >= 0) { vm_resolve_generic_type(program->strings[ti], frames[frame_count].generic_binding, resolved_return, sizeof(resolved_return)); if (!strchr(resolved_return, '$')) vm_apply_collection_type(&stack[stack_count - 1], resolved_return, arrays, array_count, maps, map_count, 0); }
+                    if (ti >= 0) { vm_resolve_generic_type(program->strings[ti], frames[frame_count].generic_bindings, resolved_return, sizeof(resolved_return)); if (!strchr(resolved_return, '$')) vm_apply_collection_type(&stack[stack_count - 1], resolved_return, arrays, array_count, maps, map_count, 0); }
                 }
                 BalVmValue returned = stack[--stack_count];
                 if (frame_count == 0) {
