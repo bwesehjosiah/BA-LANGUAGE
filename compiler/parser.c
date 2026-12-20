@@ -41,7 +41,7 @@ static void normalize_generic_type(Parser *p, char *type, size_t capacity) {
             (i == 0 || !(type[i-1] == '_' || (type[i-1] >= 'a' && type[i-1] <= 'z') || (type[i-1] >= 'A' && type[i-1] <= 'Z') || (type[i-1] >= '0' && type[i-1] <= '9'))) &&
             (i + g == n || !(type[i+g] == '_' || (type[i+g] >= 'a' && type[i+g] <= 'z') || (type[i+g] >= 'A' && type[i+g] <= 'Z') || (type[i+g] >= '0' && type[i+g] <= '9')))) {
             if (w + 3 >= sizeof(result)) return;
-            memcpy(result + w, "any", 3); w += 3; i += g;
+            result[w++] = '$'; memcpy(result + w, p->generic_type, g); w += g; i += g;
         } else { if (w + 1 >= sizeof(result)) return; result[w++] = type[i++]; }
     }
     result[w] = 0; snprintf(type, capacity, "%s", result);

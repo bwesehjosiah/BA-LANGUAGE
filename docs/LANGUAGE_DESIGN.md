@@ -250,11 +250,15 @@ function first<T>(items: array<T>): T { return items[0] }
 function nested<T>(items: array<array<T>>): array<T> { return items[0] }
 ```
 
-Generic placeholders currently normalize to the permissive runtime type `any`.
-This provides reusable functions across value types, but generic constraints,
-compile-time inference, explicit type arguments at call sites, and enforcement
-that repeated occurrences of `T` have one identical concrete type are not yet
-implemented. Generic declarations are currently limited to one type parameter.
+The bytecode VM infers the generic type from supplied arguments on each call,
+checks that repeated occurrences of the type variable resolve consistently,
+and validates the return value against the inferred type. Inference descends
+through array element types, including nested arrays, and applies inferred
+concrete element annotations to non-empty collections. Empty collections do
+not provide an element type to infer. This is runtime inference rather than a
+compile-time static type system. Generic declarations currently support one
+type parameter; explicit type arguments, generic constraints, and generic map
+value inference are not implemented.
 
 ## Typed class fields
 

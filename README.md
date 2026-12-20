@@ -283,11 +283,11 @@ function echo(value: string): string => value
 
 The bytecode VM enforces argument types, return types, and missing returns.
 
-Named functions also accept one generic type parameter, inferred dynamically at
-runtime. Generic placeholders are currently permissive (`any`): this enables
-reusable functions over different value and collection types, but does not yet
-provide compile-time inference or same-type constraints across multiple uses of
-`T`.
+Named functions also accept one generic type parameter. The VM infers its
+concrete runtime type from arguments, enforces consistency across repeated uses
+of `T`, checks the return value against that inferred type, and propagates
+inferred element types into non-empty typed arrays. This is runtime inference,
+not compile-time static typing.
 
 ```bal
 function identity<T>(value: T): T { return value }
