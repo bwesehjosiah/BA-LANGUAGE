@@ -41,5 +41,5 @@ GZ_PATH="$PACKAGES_PATH.gz"
   for F in "$PACKAGES_PATH" "$GZ_PATH"; do
     printf ' %s %s %s\n' "$(sha256sum "$F" | cut -d' ' -f1)" "$(wc -c < "$F" | tr -d ' ')" "$F"
   done
-} > dists/stable/Release
+} > Release
 printf 'BA LANGUAGE Termux repository prepared in %s (bal %s, %s).\n' "$REPO_DIR" "$VERSION" "$ARCH"

@@ -59,7 +59,7 @@ jobs:
             for F in main/binary-aarch64/Packages main/binary-aarch64/Packages.gz; do
               printf ' %s %s %s\n' "$(sha256sum "$F" | cut -d' ' -f1)" "$(wc -c < "$F" | tr -d ' ')" "$F"
             done
-          } > dists/stable/Release
+          } > Release
           cat > index.html <<'HTML'
           <!doctype html><html lang="en"><meta charset="utf-8"><title>BA LANGUAGE packages</title><h1>BA LANGUAGE Termux APT repository</h1><p>Install the repository setup script from the <a href="https://github.com/bwesehjosiah/BA-LANGUAGE">BA LANGUAGE project</a>, then run <code>pkg install bal</code>.</p></html>
           HTML
