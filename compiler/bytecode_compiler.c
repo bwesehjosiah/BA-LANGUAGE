@@ -644,6 +644,8 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
                            LocalTable *locals, BalBytecodeCompileError *error) {
     for (; statement; statement=statement->next) {
         if(statement->kind==BAL_N_LET) {
+            if (statement->declared_type[0])
+                return compile_error(error, "typed variable declarations currently use the AST runtime");
             const BalAstNode *name=statement->child, *value=name?name->next:NULL;
             if(!name||name->kind!=BAL_N_IDENTIFIER||!value||value->next) return compile_error(error,"malformed variable declaration");
             int slot=add_local(locals,name->token);

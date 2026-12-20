@@ -73,6 +73,12 @@ small stateful-function feature, not yet a general lexical-closure system.
 
 ### Bytecode execution parity
 
+Optional local type annotations are runtime-checked in the AST runtime. Supported
+built-in type names are `number`, `string`, `array`, `map`, `object`, `enum`, and
+`function`; a declared enum name checks that specific enum. Initializers and
+subsequent assignments are validated. Typed declarations deliberately trigger
+AST fallback in the CLI while equivalent bytecode VM support is not yet implemented.
+
 The bytecode compiler and VM also support first-assignment variable creation
 and `repeat` loops. Bytecode repeat counts are checked at runtime for whole
 numbers from 0 through 100000. The bytecode VM supports the single-state

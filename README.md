@@ -54,6 +54,26 @@ The release workflow builds desktop binaries when a `v*` tag is pushed. The Term
 
 ## Language overview
 
+### Typed variables
+
+BAL supports optional runtime-checked annotations on local variables:
+
+```bal
+let age: number = 21
+let name: string = "Josiah"
+enum Direction {
+    NORTH
+    SOUTH
+}
+let heading: Direction = Direction.NORTH
+```
+
+Built-in annotation names are `number`, `string`, `array`, `map`, `object`,
+`enum`, and `function`. A declared enum name (such as `Direction`) checks the
+specific enum type. Initial values and later assignments are checked. Typed
+local declarations currently run through the AST runtime; the bytecode compiler
+intentionally selects the AST fallback for them.
+
 ### Variables, expressions and control flow
 
 ~~~bal

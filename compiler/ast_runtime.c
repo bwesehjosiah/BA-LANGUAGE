@@ -106,7 +106,7 @@ struct AstProperty { char name[100]; AstValue value; int is_private; int owner_c
 struct AstRemember { char variable[100]; AstValue captured; BalAstNode *body; };
 typedef struct { char key[100]; AstValue value; } AstMapEntry;
 struct AstMap { AstMapEntry *items; int count; };
-typedef struct { char name[100]; AstValue value; } AstVariable;
+typedef struct { char name[100]; char declared_type[100]; AstValue value; } AstVariable;
 typedef struct { char name[100]; BalAstNode *params; BalAstNode *body; } AstFunction;
 typedef struct { char name[100]; BalAstNode *body; } AstInterface;
 typedef struct { char name[100]; char parent[100]; BalAstNode *body; AstProperty static_properties[128]; int static_property_count; char interfaces[16][100]; int interface_count; int is_abstract; } AstClass;
@@ -393,11 +393,28 @@ static int variable_index(const char *name) {
     for(int i=0;i<ast_var_count;i++) if(strcmp(ast_vars[i].name,name)==0) return i;
     return -1;
 }
+static int value_matches_declared_type(const char *type, AstValue value) {
+    if (!type || !type[0]) return 1;
+    if (strcmp(type,"number")==0) return !value.is_string&&!value.is_array&&!value.is_map&&!value.is_object&&!value.is_enum&&!value.is_remember;
+    if (strcmp(type,"string")==0) return value.is_string;
+    if (strcmp(type,"array")==0) return value.is_array;
+    if (strcmp(type,"map")==0) return value.is_map;
+    if (strcmp(type,"object")==0) return value.is_object;
+    if (strcmp(type,"enum")==0) return value.is_enum;
+    if (strcmp(type,"function")==0) return value.is_remember;
+    if (value.is_enum) return strcmp(type,value.enum_name)==0;
+    if (value.is_object && value.object) return strcmp(type,value.object->class_name)==0;
+    return 0;
+}
 static void variable_set(const char *name, AstValue value) {
     int i=variable_index(name);
     if(i<0) {
         if(ast_var_count>=AST_MAX_VARS) { bal_runtime_error("variable limit exceeded.\n"); ast_runtime_error=1; return; }
         i=ast_var_count++; snprintf(ast_vars[i].name,sizeof(ast_vars[i].name),"%s",name);
+    }
+    if (ast_vars[i].declared_type[0] && !value_matches_declared_type(ast_vars[i].declared_type,value)) {
+        bal_runtime_error("type error: variable '%s' requires %s, received %s.\n",name,ast_vars[i].declared_type,value.is_string?"string":value.is_array?"array":value.is_map?"map":value.is_object?"object":value.is_enum?value.enum_name:value.is_remember?"function":"number");
+        ast_runtime_error=1; return;
     }
     ast_vars[i].value=value;
 }
@@ -1153,7 +1170,14 @@ static void execute(BalAstNode *n) {
         if(n->visibility==1||n->is_static){bal_runtime_error("private/static fields are only valid inside classes.\\n");ast_runtime_error=1;return;}
         BalAstNode *name_node=child_at(n,0),*value_node=child_at(n,1);
         char name[100]; token_text(name_node->token,name,sizeof(name));
-        variable_set(name,eval(value_node)); return;
+        AstValue value=eval(value_node); if(ast_runtime_error)return;
+        int existing=variable_index(name);
+        if(n->declared_type[0]) {
+            if(existing>=0 && ast_vars[existing].declared_type[0]) { bal_runtime_error("variable '%s' already has a declared type.\n",name); ast_runtime_error=1; return; }
+            if(!value_matches_declared_type(n->declared_type,value)) { bal_runtime_error("type error: variable '%s' requires %s.\n",name,n->declared_type); ast_runtime_error=1; return; }
+            variable_set(name,value); if(!ast_runtime_error){int index=variable_index(name);if(index>=0)snprintf(ast_vars[index].declared_type,sizeof(ast_vars[index].declared_type),"%s",n->declared_type);} return;
+        }
+        variable_set(name,value); return;
     }
     if(n->kind==BAL_N_ASSIGN){
         char name[100]; token_text(n->token,name,sizeof(name));
