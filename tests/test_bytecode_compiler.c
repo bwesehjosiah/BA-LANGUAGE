@@ -145,6 +145,12 @@ int main(void) {
     if (!run_expression("show(20 / (2 + 3))\n", 4.0)) return 1;
     if (!run_expression("show(1 < 2)\n", 1.0)) return 1;
     if (!rejects_expression("show(name + 2)\n")) return 1;
+    if (!run_program("try {\n let value = 10 / 0\n} catch problem {\n show(42)\n}\n", 42.0)) { puts("bytecode division-by-zero catch failed"); return 1; }
+    if (!run_program("try {\n show(7)\n} catch problem {\n show(99)\n}\n", 7.0)) { puts("bytecode non-error try path failed"); return 1; }
+    if (!run_program("try {\n let value = 10 / 0\n} catch outer {\n try {\n let next = 4 / 0\n} catch inner {\n show(55)\n}\n}\n", 55.0)) { puts("bytecode nested catch failed"); return 1; }
+    if (!run_program("function explode() {\n return 1 / 0\n}\ntry {\n let value = explode()\n} catch problem {\n show(88)\n}\n", 88.0)) { puts("bytecode function error propagation to catch failed"); return 1; }
+    if (!run_program("function safe() {\n try {\n let value = 1 / 0\n } catch problem {\n let recovered = 5\n }\n return recovered\n}\nshow(safe())\n", 5.0)) { puts("bytecode function-local catch failed"); return 1; }
+    if (!run_program("function early() {\n try {\n return 3\n } catch problem {\n return 9\n }\n}\nshow(early())\n", 3.0)) { puts("bytecode return from try cleanup failed"); return 1; }
     if (!run_program("import \"examples/modules/math.bal\"\nshow(square(9))\n", 81.0)) { puts("bytecode module function import failed"); return 1; }
     if (!run_program("import \"examples/modules/math.bal\"\nimport \"examples/modules/math.bal\"\nshow(add(20, 22))\n", 42.0)) { puts("bytecode duplicate module import failed"); return 1; }
     if (!run_program("import \"examples/modules/main.bal\"\nshow(square(9))\n", 81.0)) { puts("bytecode nested module import failed"); return 1; }

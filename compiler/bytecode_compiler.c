@@ -45,6 +45,7 @@ typedef struct {
 } BytecodeLoop;
 static BytecodeLoop loop_stack[BAL_BC_MAX_LOOP_DEPTH];
 static size_t loop_depth;
+static size_t active_try_depth;
 
 static int loop_push(size_t start, int target_known, size_t target,
                      BalBytecodeCompileError *error) {
@@ -660,6 +661,9 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if (!locals->base) {
                 if (!value || value->next || !emit_expression(value,program,locals,error))
                     return error && error->message[0] ? 0 : compile_error(error,"malformed return statement");
+                for (size_t depth = 0; depth < active_try_depth; ++depth)
+                    if (!bal_bytecode_emit(program, BAL_BC_TRY_END, 0))
+                        return compile_error(error, "try/catch cleanup emission failed");
                 if (!bal_bytecode_emit(program,BAL_BC_RETURN,0)) return compile_error(error,"bytecode instruction limit exceeded");
             } else return compile_error(error,"return is only supported inside bytecode functions");
         } else if(statement->kind==BAL_N_SHOW) {
@@ -668,6 +672,35 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if(!value||value->next) return compile_error(error,"malformed show statement");
             if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,0))
                 return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
+        } else if (statement->kind == BAL_N_TRY_CATCH) {
+            const BalAstNode *try_block = statement->child;
+            const BalAstNode *catch_name = try_block ? try_block->next : NULL;
+            const BalAstNode *catch_block = catch_name ? catch_name->next : NULL;
+            if (!try_block || try_block->kind != BAL_N_BLOCK || !catch_name ||
+                catch_name->kind != BAL_N_IDENTIFIER || !catch_block ||
+                catch_block->kind != BAL_N_BLOCK || catch_block->next)
+                return compile_error(error, "malformed try/catch statement");
+            int catch_slot = find_local(locals, catch_name->token);
+            if (catch_slot < 0) catch_slot = add_local(locals, catch_name->token);
+            if (catch_slot < 0 || catch_slot >= 128)
+                return compile_error(error, "try/catch error variable local limit exceeded");
+            size_t handler_instruction = program->instruction_count;
+            if (!bal_bytecode_emit(program, BAL_BC_TRY_BEGIN, 0))
+                return compile_error(error, "try handler emission failed");
+            active_try_depth++;
+            int try_body_ok = emit_statements(try_block->child, program, locals, error);
+            active_try_depth--;
+            if (!try_body_ok || !bal_bytecode_emit(program, BAL_BC_TRY_END, 0))
+                return error && error->message[0] ? 0 : compile_error(error, "try block compilation failed");
+            size_t skip_catch = program->instruction_count;
+            if (!bal_bytecode_emit(program, BAL_BC_JUMP, 0))
+                return compile_error(error, "catch jump emission failed");
+            size_t catch_target = program->instruction_count;
+            if (catch_target > 8191)
+                return compile_error(error, "bytecode catch target exceeds encoding limit");
+            program->instructions[handler_instruction].operand = (int)((catch_target << 7) | (size_t)catch_slot);
+            if (!emit_statements(catch_block->child, program, locals, error)) return 0;
+            program->instructions[skip_catch].operand = (int)program->instruction_count;
         } else if(statement->kind==BAL_N_IF) {
             const BalAstNode *condition=statement->child;
             const BalAstNode *then_block=condition?condition->next:NULL;
@@ -976,6 +1009,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
     bal_bytecode_init(program);
     compiled_function_count = 0;
     compiled_remember_count = 0;
+    active_try_depth = 0;
     repeat_local_name_count = 0;
     loop_depth = 0;
     compiled_program_root = root;

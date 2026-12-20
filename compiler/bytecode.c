@@ -21,6 +21,7 @@ typedef struct {
     int closure_id;
 } BalVmFrame;
 typedef struct { size_t function_index; BalVmValue captured; } BalVmClosure;
+typedef struct { size_t target, stack_count, frame_count; int local_slot; } BalVmHandler;
 
 void bal_bytecode_init(BalBytecode *program) {
     if (program) memset(program, 0, sizeof(*program));
@@ -41,7 +42,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_CALL_CLOSURE) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_TRY_END) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -102,6 +103,8 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_RANGE_CHECK: return "RANGE_CHECK";
         case BAL_BC_MAKE_CLOSURE: return "MAKE_CLOSURE";
         case BAL_BC_CALL_CLOSURE: return "CALL_CLOSURE";
+        case BAL_BC_TRY_BEGIN: return "TRY_BEGIN";
+        case BAL_BC_TRY_END: return "TRY_END";
         default: return "UNKNOWN";
     }
 }
@@ -127,7 +130,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_CALL_CLOSURE)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_TRY_END)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -250,6 +253,20 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
                 next += 1 - (int)arity;
                 break;
             }
+            case BAL_BC_TRY_BEGIN: {
+                int target = in.operand >> 7;
+                int slot = in.operand & 127;
+                if (target < (int)start || (size_t)target >= end || slot >= (int)local_count)
+                    return set_error(error, error_size, "invalid try/catch handler metadata");
+                if (depth[target] < 0) {
+                    depth[target] = next;
+                    if (tail >= sizeof(queue) / sizeof(queue[0])) return set_error(error, error_size, "control-flow graph too complex");
+                    queue[tail++] = (size_t)target;
+                } else if (depth[target] != next) return set_error(error, error_size, "inconsistent stack depth at catch target");
+                break;
+            }
+            case BAL_BC_TRY_END:
+                break;
             case BAL_BC_JUMP:
                 jump = 1;
                 break;
@@ -390,6 +407,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     size_t array_count = 0, map_count = 0, object_count = program ? program->class_count : 0, closure_count = 0;
     size_t stack_count = 0, steps = 0, ip = 0, frame_count = 0;
     size_t main_locals = program ? program->local_count : 0;
+    BalVmHandler handlers[BAL_BC_MAX_FRAMES];
+    size_t handler_count = 0;
 
     if (result) {
         result->value = 0.0;
@@ -413,11 +432,11 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     for (;;) {
         if (++steps > BAL_BC_MAX_STEPS) {
             snprintf(result->error, sizeof(result->error), "%s", "execution step limit exceeded");
-            return 0;
+            goto vm_raise;
         }
         if (ip >= program->instruction_count) {
             snprintf(result->error, sizeof(result->error), "%s", "instruction pointer out of range");
-            return 0;
+            goto vm_raise;
         }
         BalInstruction in = program->instructions[ip];
         BalVmValue *locals = frames[frame_count].locals;
@@ -437,7 +456,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                         in.opcode == BAL_BC_REPEAT_CHECK ?
                         "repeat count must be a whole number from 0 to 100000" :
                         "range endpoints must be whole numbers within the supported integer range");
-                    return 0;
+                    goto vm_raise;
                 }
                 break;
             case BAL_BC_CONSTANT:
@@ -454,7 +473,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 if (array_count >= BAL_BC_MAX_ARRAYS || in.operand < 0 ||
                     (size_t)in.operand > stack_count || in.operand > BAL_BC_MAX_ARRAY_ITEMS) {
                     snprintf(result->error, sizeof(result->error), "%s", "array storage limit exceeded");
-                    return 0;
+                    goto vm_raise;
                 }
                 BalVmArray *array = &arrays[array_count];
                 array->count = (size_t)in.operand;
@@ -470,23 +489,23 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 stack_count--;
                 break;
             case BAL_BC_DUP:
-                if (stack_count >= BAL_BC_MAX_STACK) { snprintf(result->error, sizeof(result->error), "%s", "operand stack overflow"); return 0; }
+                if (stack_count >= BAL_BC_MAX_STACK) { snprintf(result->error, sizeof(result->error), "%s", "operand stack overflow"); goto vm_raise; }
                 stack[stack_count] = stack[stack_count - 1];
                 stack_count++;
                 break;
             case BAL_BC_CLASS_STATIC_OBJECT:
-                if (in.operand < 0 || (size_t)in.operand >= program->class_count || stack_count >= BAL_BC_MAX_STACK) { snprintf(result->error, sizeof(result->error), "%s", "invalid static class object access"); return 0; }
+                if (in.operand < 0 || (size_t)in.operand >= program->class_count || stack_count >= BAL_BC_MAX_STACK) { snprintf(result->error, sizeof(result->error), "%s", "invalid static class object access"); goto vm_raise; }
                 stack[stack_count].type = BAL_VM_OBJECT; stack[stack_count].object_id = in.operand; stack_count++;
                 break;
             case BAL_BC_OBJECT_NEW:
-                if (object_count >= BAL_BC_MAX_OBJECTS) { snprintf(result->error, sizeof(result->error), "%s", "object storage limit exceeded"); return 0; }
+                if (object_count >= BAL_BC_MAX_OBJECTS) { snprintf(result->error, sizeof(result->error), "%s", "object storage limit exceeded"); goto vm_raise; }
                 memset(&objects[object_count], 0, sizeof(objects[object_count]));
                 stack[stack_count].type = BAL_VM_OBJECT; stack[stack_count].object_id = (int)object_count++;
                 stack_count++;
                 break;
             case BAL_BC_OBJECT_SET_CLASS: {
                 BalVmValue object = stack[stack_count - 1];
-                if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || in.operand < 0 || (size_t)in.operand >= program->class_count) { snprintf(result->error, sizeof(result->error), "%s", "invalid class assignment to object"); return 0; }
+                if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || in.operand < 0 || (size_t)in.operand >= program->class_count) { snprintf(result->error, sizeof(result->error), "%s", "invalid class assignment to object"); goto vm_raise; }
                 objects[object.object_id].class_id = in.operand;
                 break;
             }
@@ -495,7 +514,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 size_t name_index = (size_t)(in.operand >> 8);
                 size_t base = stack_count - argc - 1;
                 BalVmValue receiver = stack[base];
-                if (receiver.type != BAL_VM_OBJECT || receiver.object_id < 0 || (size_t)receiver.object_id >= object_count) { snprintf(result->error, sizeof(result->error), "%s", "instance method receiver must be an object"); return 0; }
+                if (receiver.type != BAL_VM_OBJECT || receiver.object_id < 0 || (size_t)receiver.object_id >= object_count) { snprintf(result->error, sizeof(result->error), "%s", "instance method receiver must be an object"); goto vm_raise; }
                 int class_id = objects[receiver.object_id].class_id;
                 int method_index = -1;
                 while (class_id >= 0) {
@@ -506,15 +525,15 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     if (method_index >= 0) break;
                     class_id = program->class_parents[class_id];
                 }
-                if (method_index < 0) { snprintf(result->error, sizeof(result->error), "method '%s' not found for object's class", program->strings[name_index]); return 0; }
+                if (method_index < 0) { snprintf(result->error, sizeof(result->error), "method '%s' not found for object's class", program->strings[name_index]); goto vm_raise; }
                 const BalBytecodeFunction *fn = &program->functions[method_index];
                 int caller_class = frame_count == 0 || frames[frame_count].function_index == (size_t)-1 ? -1 : program->functions[frames[frame_count].function_index].owner_class;
                 if ((fn->is_private && caller_class != fn->owner_class) ||
                     (fn->is_protected && !class_is_same_or_child(program, caller_class, fn->owner_class))) {
-                    snprintf(result->error, sizeof(result->error), "%s method access denied: '%s'", fn->is_private ? "private" : "protected", program->strings[name_index]); return 0;
+                    snprintf(result->error, sizeof(result->error), "%s method access denied: '%s'", fn->is_private ? "private" : "protected", program->strings[name_index]); goto vm_raise;
                 }
-                if (fn->arity != argc + 1) { snprintf(result->error, sizeof(result->error), "method '%s' argument count mismatch", program->strings[name_index]); return 0; }
-                if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); return 0; }
+                if (fn->arity != argc + 1) { snprintf(result->error, sizeof(result->error), "method '%s' argument count mismatch", program->strings[name_index]); goto vm_raise; }
+                if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); goto vm_raise; }
                 BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
                 callee->return_ip = ip + 1; callee->stack_base = base; callee->function_index = (size_t)method_index; callee->closure_id = -1;
                 for (size_t ai = 0; ai < fn->arity; ++ai) callee->locals[ai] = stack[base + ai];
@@ -536,15 +555,15 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     if (method_index >= 0) break;
                     class_id = program->class_parents[class_id];
                 }
-                if (method_index < 0) { snprintf(result->error, sizeof(result->error), "static method '%s' not found", program->strings[name_index]); return 0; }
+                if (method_index < 0) { snprintf(result->error, sizeof(result->error), "static method '%s' not found", program->strings[name_index]); goto vm_raise; }
                 const BalBytecodeFunction *fn = &program->functions[method_index];
                 int caller_class = frame_count == 0 || frames[frame_count].function_index == (size_t)-1 ? -1 : program->functions[frames[frame_count].function_index].owner_class;
                 if ((fn->is_private && caller_class != fn->owner_class) ||
                     (fn->is_protected && !class_is_same_or_child(program, caller_class, fn->owner_class))) {
-                    snprintf(result->error, sizeof(result->error), "%s static method access denied: '%s'", fn->is_private ? "private" : "protected", program->strings[name_index]); return 0;
+                    snprintf(result->error, sizeof(result->error), "%s static method access denied: '%s'", fn->is_private ? "private" : "protected", program->strings[name_index]); goto vm_raise;
                 }
-                if (fn->arity != argc) { snprintf(result->error, sizeof(result->error), "static method '%s' argument count mismatch", program->strings[name_index]); return 0; }
-                if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); return 0; }
+                if (fn->arity != argc) { snprintf(result->error, sizeof(result->error), "static method '%s' argument count mismatch", program->strings[name_index]); goto vm_raise; }
+                if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); goto vm_raise; }
                 size_t base = stack_count - argc;
                 BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
                 callee->return_ip = ip + 1; callee->stack_base = base; callee->function_index = (size_t)method_index; callee->closure_id = -1;
@@ -553,7 +572,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
             }
             case BAL_BC_OBJECT_SET: {
                 BalVmValue value = stack[--stack_count]; BalVmValue key = stack[--stack_count]; BalVmValue object = stack[--stack_count];
-                if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || key.type != BAL_VM_STRING) { snprintf(result->error, sizeof(result->error), "%s", "set_property() expects an object, string property name, and value"); return 0; }
+                if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || key.type != BAL_VM_STRING) { snprintf(result->error, sizeof(result->error), "%s", "set_property() expects an object, string property name, and value"); goto vm_raise; }
                 BalVmObject *instance = &objects[object.object_id]; size_t i;
                 int caller_class = frame_count == 0 || frames[frame_count].function_index == (size_t)-1 ? -1 : program->functions[frames[frame_count].function_index].owner_class;
                 for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
@@ -564,20 +583,20 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 }
                 if (i < instance->count && instance->class_id >= 0) {
                     int denied = field_access_denied(program, object.object_id < (int)object_count ? objects[object.object_id].class_id : -1, key.string, caller_class, objects[object.object_id].is_class_storage, 1);
-                    if (denied) { snprintf(result->error, sizeof(result->error), "%s property write denied: '%s'", denied == 1 ? "private" : "protected", key.string); return 0; }
+                    if (denied) { snprintf(result->error, sizeof(result->error), "%s property write denied: '%s'", denied == 1 ? "private" : "protected", key.string); goto vm_raise; }
                 }
-                if (i == instance->count) { if (instance->count >= BAL_BC_MAX_OBJECT_PROPERTIES) { snprintf(result->error, sizeof(result->error), "%s", "object property limit exceeded"); return 0; } snprintf(instance->properties[i].key, sizeof(instance->properties[i].key), "%s", key.string); instance->count++; }
+                if (i == instance->count) { if (instance->count >= BAL_BC_MAX_OBJECT_PROPERTIES) { snprintf(result->error, sizeof(result->error), "%s", "object property limit exceeded"); goto vm_raise; } snprintf(instance->properties[i].key, sizeof(instance->properties[i].key), "%s", key.string); instance->count++; }
                 instance->properties[i].value = value; stack[stack_count].type = BAL_VM_NUMBER; stack[stack_count].number = 1.0; stack_count++;
                 break;
             }
             case BAL_BC_OBJECT_GET: case BAL_BC_OBJECT_HAS_PROPERTY: {
                 BalVmValue key = stack[--stack_count]; BalVmValue object = stack[--stack_count];
-                if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || key.type != BAL_VM_STRING) { snprintf(result->error, sizeof(result->error), "%s", "object property lookup expects an object and string property name"); return 0; }
+                if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || key.type != BAL_VM_STRING) { snprintf(result->error, sizeof(result->error), "%s", "object property lookup expects an object and string property name"); goto vm_raise; }
                 BalVmObject *instance = &objects[object.object_id]; size_t i;
                 int caller_class = frame_count == 0 || frames[frame_count].function_index == (size_t)-1 ? -1 : program->functions[frames[frame_count].function_index].owner_class;
                 if (in.opcode == BAL_BC_OBJECT_GET && instance->class_id >= 0) {
                     int denied = field_access_denied(program, instance->class_id, key.string, caller_class, instance->is_class_storage, 0);
-                    if (denied) { snprintf(result->error, sizeof(result->error), "%s property access denied: '%s'", denied == 1 ? "private" : "protected", key.string); return 0; }
+                    if (denied) { snprintf(result->error, sizeof(result->error), "%s property access denied: '%s'", denied == 1 ? "private" : "protected", key.string); goto vm_raise; }
                 }
                 for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
                 if (instance->is_class_storage) {
@@ -586,13 +605,13 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
                 }
                 if (in.opcode == BAL_BC_OBJECT_HAS_PROPERTY) { stack[stack_count].type = BAL_VM_NUMBER; stack[stack_count].number = (double)(i < instance->count); }
-                else if (i == instance->count) { snprintf(result->error, sizeof(result->error), "property '%s' does not exist", key.string); return 0; }
+                else if (i == instance->count) { snprintf(result->error, sizeof(result->error), "property '%s' does not exist", key.string); goto vm_raise; }
                 else stack[stack_count] = instance->properties[i].value;
                 stack_count++;
                 break;
             }
             case BAL_BC_MAP_NEW:
-                if (map_count >= BAL_BC_MAX_MAPS) { snprintf(result->error, sizeof(result->error), "%s", "map storage limit exceeded"); return 0; }
+                if (map_count >= BAL_BC_MAX_MAPS) { snprintf(result->error, sizeof(result->error), "%s", "map storage limit exceeded"); goto vm_raise; }
                 memset(&maps[map_count], 0, sizeof(maps[map_count]));
                 stack[stack_count].type = BAL_VM_MAP; stack[stack_count].map_id = (int)map_count++;
                 stack_count++;
@@ -602,12 +621,12 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 BalVmValue key = stack[--stack_count];
                 BalVmValue map_value = stack[--stack_count];
                 if (map_value.type != BAL_VM_MAP || map_value.map_id < 0 || (size_t)map_value.map_id >= map_count || key.type != BAL_VM_STRING) {
-                    snprintf(result->error, sizeof(result->error), "%s", "set() expects a map, string key, and value"); return 0;
+                    snprintf(result->error, sizeof(result->error), "%s", "set() expects a map, string key, and value"); goto vm_raise;
                 }
                 BalVmMap *map = &maps[map_value.map_id]; size_t i;
                 for (i = 0; i < map->count; ++i) if (strcmp(map->items[i].key, key.string) == 0) break;
                 if (i == map->count) {
-                    if (map->count >= BAL_BC_MAX_MAP_ITEMS) { snprintf(result->error, sizeof(result->error), "%s", "map entry limit exceeded"); return 0; }
+                    if (map->count >= BAL_BC_MAX_MAP_ITEMS) { snprintf(result->error, sizeof(result->error), "%s", "map entry limit exceeded"); goto vm_raise; }
                     snprintf(map->items[i].key, sizeof(map->items[i].key), "%s", key.string); map->count++;
                 }
                 map->items[i].value = value;
@@ -617,20 +636,20 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
             case BAL_BC_MAP_GET: case BAL_BC_MAP_HAS_KEY: {
                 BalVmValue key = stack[--stack_count]; BalVmValue map_value = stack[--stack_count];
                 if (map_value.type != BAL_VM_MAP || map_value.map_id < 0 || (size_t)map_value.map_id >= map_count || key.type != BAL_VM_STRING) {
-                    snprintf(result->error, sizeof(result->error), "%s", "map lookup expects a map and string key"); return 0;
+                    snprintf(result->error, sizeof(result->error), "%s", "map lookup expects a map and string key"); goto vm_raise;
                 }
                 BalVmMap *map = &maps[map_value.map_id]; size_t i;
                 for (i = 0; i < map->count; ++i) if (strcmp(map->items[i].key, key.string) == 0) break;
                 if (in.opcode == BAL_BC_MAP_HAS_KEY) { stack[stack_count].type = BAL_VM_NUMBER; stack[stack_count].number = (double)(i < map->count); }
-                else if (i == map->count) { snprintf(result->error, sizeof(result->error), "get() key '%s' does not exist", key.string); return 0; }
+                else if (i == map->count) { snprintf(result->error, sizeof(result->error), "get() key '%s' does not exist", key.string); goto vm_raise; }
                 else stack[stack_count] = map->items[i].value;
                 stack_count++;
                 break;
             }
             case BAL_BC_MAP_KEYS: {
                 BalVmValue map_value = stack[stack_count - 1];
-                if (map_value.type != BAL_VM_MAP || map_value.map_id < 0 || (size_t)map_value.map_id >= map_count) { snprintf(result->error, sizeof(result->error), "%s", "keys() expects a valid map"); return 0; }
-                if (array_count >= BAL_BC_MAX_ARRAYS || maps[map_value.map_id].count > BAL_BC_MAX_ARRAY_ITEMS) { snprintf(result->error, sizeof(result->error), "%s", "keys() array storage limit exceeded"); return 0; }
+                if (map_value.type != BAL_VM_MAP || map_value.map_id < 0 || (size_t)map_value.map_id >= map_count) { snprintf(result->error, sizeof(result->error), "%s", "keys() expects a valid map"); goto vm_raise; }
+                if (array_count >= BAL_BC_MAX_ARRAYS || maps[map_value.map_id].count > BAL_BC_MAX_ARRAY_ITEMS) { snprintf(result->error, sizeof(result->error), "%s", "keys() array storage limit exceeded"); goto vm_raise; }
                 BalVmArray *array = &arrays[array_count]; array->count = maps[map_value.map_id].count;
                 for (size_t i = 0; i < array->count; ++i) { array->items[i].type = BAL_VM_STRING; snprintf(array->items[i].string, sizeof(array->items[i].string), "%s", maps[map_value.map_id].items[i].key); }
                 stack[stack_count - 1].type = BAL_VM_ARRAY; stack[stack_count - 1].array_id = (int)array_count++;
@@ -643,14 +662,14 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 if (array_value.type != BAL_VM_ARRAY || array_value.array_id < 0 ||
                     (size_t)array_value.array_id >= array_count) {
                     snprintf(result->error, sizeof(result->error), "%s", "array method requires a valid array");
-                    return 0;
+                    goto vm_raise;
                 }
                 BalVmArray *array = &arrays[array_value.array_id];
                 double answer = 0;
                 if (in.opcode == BAL_BC_ARRAY_APPEND) {
                     if (array->count >= BAL_BC_MAX_ARRAY_ITEMS) {
                         snprintf(result->error, sizeof(result->error), "%s", "array item limit exceeded");
-                        return 0;
+                        goto vm_raise;
                     }
                     array->items[array->count++] = value;
                     answer = (double)array->count;
@@ -684,7 +703,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     index.number < 0 || index.number >= (double)arrays[array_value.array_id].count ||
                     index.number != (double)(size_t)index.number) {
                     snprintf(result->error, sizeof(result->error), "%s", "array index is out of range or invalid");
-                    return 0;
+                    goto vm_raise;
                 }
                 stack[stack_count++] = arrays[array_value.array_id].items[(size_t)index.number];
                 break;
@@ -694,7 +713,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 if (array_value.type != BAL_VM_ARRAY || array_value.array_id < 0 ||
                     (size_t)array_value.array_id >= array_count) {
                     snprintf(result->error, sizeof(result->error), "%s", "length() requires a valid array");
-                    return 0;
+                    goto vm_raise;
                 }
                 stack[stack_count - 1].type = BAL_VM_NUMBER;
                 stack[stack_count - 1].number = (double)arrays[array_value.array_id].count;
@@ -709,26 +728,26 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     index.number < 0 || index.number >= (double)arrays[array_value.array_id].count ||
                     index.number != (double)(size_t)index.number) {
                     snprintf(result->error, sizeof(result->error), "%s", "array assignment index is out of range or invalid");
-                    return 0;
+                    goto vm_raise;
                 }
                 arrays[array_value.array_id].items[(size_t)index.number] = value;
                 break;
             }
             case BAL_BC_NEGATE:
-                if (stack[stack_count - 1].type != BAL_VM_NUMBER) { snprintf(result->error, sizeof(result->error), "%s", "unary minus requires a number"); return 0; }
+                if (stack[stack_count - 1].type != BAL_VM_NUMBER) { snprintf(result->error, sizeof(result->error), "%s", "unary minus requires a number"); goto vm_raise; }
                 stack[stack_count - 1].number = -stack[stack_count - 1].number;
                 break;
             case BAL_BC_LOAD_LOCAL:
                 if ((size_t)in.operand >= local_count) {
                     snprintf(result->error, sizeof(result->error), "local index out of frame: %d", in.operand);
-                    return 0;
+                    goto vm_raise;
                 }
                 stack[stack_count++] = locals[in.operand];
                 break;
             case BAL_BC_STORE_LOCAL:
                 if ((size_t)in.operand >= local_count) {
                     snprintf(result->error, sizeof(result->error), "local index out of frame: %d", in.operand);
-                    return 0;
+                    goto vm_raise;
                 }
                 locals[in.operand] = stack[--stack_count];
                 break;
@@ -736,16 +755,16 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 { BalVmValue rhs = stack[--stack_count]; BalVmValue *lhs = &stack[stack_count - 1];
                 if (in.opcode == BAL_BC_ADD && lhs->type == BAL_VM_STRING && rhs.type == BAL_VM_STRING) {
                     size_t a = strlen(lhs->string), b = strlen(rhs.string);
-                    if (a + b >= BAL_BC_MAX_STRING) { snprintf(result->error, sizeof(result->error), "%s", "string concatenation exceeds length limit"); return 0; }
+                    if (a + b >= BAL_BC_MAX_STRING) { snprintf(result->error, sizeof(result->error), "%s", "string concatenation exceeds length limit"); goto vm_raise; }
                     memcpy(lhs->string + a, rhs.string, b + 1);
-                } else if (lhs->type != BAL_VM_NUMBER || rhs.type != BAL_VM_NUMBER) { snprintf(result->error, sizeof(result->error), "%s", "arithmetic requires numbers (or two strings with +)"); return 0; }
+                } else if (lhs->type != BAL_VM_NUMBER || rhs.type != BAL_VM_NUMBER) { snprintf(result->error, sizeof(result->error), "%s", "arithmetic requires numbers (or two strings with +)"); goto vm_raise; }
                 else if (in.opcode == BAL_BC_ADD) lhs->number += rhs.number;
                 else if (in.opcode == BAL_BC_SUBTRACT) lhs->number -= rhs.number;
                 else if (in.opcode == BAL_BC_MULTIPLY) lhs->number *= rhs.number;
                 else {
                     if (rhs.number == 0.0) {
                         snprintf(result->error, sizeof(result->error), "%s", "division by zero");
-                        return 0;
+                        goto vm_raise;
                     }
                     lhs->number /= rhs.number;
                 } }
@@ -753,7 +772,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
             case BAL_BC_EQUAL: case BAL_BC_NOT_EQUAL: case BAL_BC_LESS:
             case BAL_BC_LESS_EQUAL: case BAL_BC_GREATER: case BAL_BC_GREATER_EQUAL:
                 { BalVmValue rhs = stack[--stack_count]; BalVmValue *lhs = &stack[stack_count - 1]; int cmp;
-                if (lhs->type != rhs.type) { if (in.opcode != BAL_BC_EQUAL && in.opcode != BAL_BC_NOT_EQUAL) { snprintf(result->error, sizeof(result->error), "%s", "ordering comparison requires numbers"); return 0; } cmp = 1; }
+                if (lhs->type != rhs.type) { if (in.opcode != BAL_BC_EQUAL && in.opcode != BAL_BC_NOT_EQUAL) { snprintf(result->error, sizeof(result->error), "%s", "ordering comparison requires numbers"); goto vm_raise; } cmp = 1; }
                 else if (lhs->type == BAL_VM_STRING) cmp = strcmp(lhs->string, rhs.string);
                 else if (lhs->type == BAL_VM_ARRAY) cmp = (lhs->array_id > rhs.array_id) - (lhs->array_id < rhs.array_id);
                 else if (lhs->type == BAL_VM_MAP) cmp = (lhs->map_id > rhs.map_id) - (lhs->map_id < rhs.map_id);
@@ -775,7 +794,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 break;
             case BAL_BC_MAKE_CLOSURE: {
                 if (closure_count >= BAL_BC_MAX_FUNCTIONS || stack_count >= BAL_BC_MAX_STACK) {
-                    snprintf(result->error, sizeof(result->error), "%s", "closure storage limit exceeded"); return 0;
+                    snprintf(result->error, sizeof(result->error), "%s", "closure storage limit exceeded"); goto vm_raise;
                 }
                 int id = (int)closure_count++;
                 closures[id].function_index = (size_t)in.operand;
@@ -791,12 +810,12 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 BalVmValue callable = stack[base];
                 if (callable.type != BAL_VM_CLOSURE || callable.closure_id < 0 ||
                     (size_t)callable.closure_id >= closure_count) {
-                    snprintf(result->error, sizeof(result->error), "%s", "attempted to call a non-closure value"); return 0;
+                    snprintf(result->error, sizeof(result->error), "%s", "attempted to call a non-closure value"); goto vm_raise;
                 }
                 BalVmClosure *closure = &closures[callable.closure_id];
                 const BalBytecodeFunction *fn = &program->functions[closure->function_index];
-                if (argc != 0) { snprintf(result->error, sizeof(result->error), "%s", "remembered functions expect no arguments"); return 0; }
-                if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); return 0; }
+                if (argc != 0) { snprintf(result->error, sizeof(result->error), "%s", "remembered functions expect no arguments"); goto vm_raise; }
+                if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); goto vm_raise; }
                 BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
                 callee->return_ip = ip + 1; callee->stack_base = base;
                 callee->function_index = closure->function_index; callee->closure_id = callable.closure_id;
@@ -807,11 +826,11 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 const BalBytecodeFunction *fn = &program->functions[in.operand];
                 if (frame_count + 1 >= BAL_BC_MAX_FRAMES) {
                     snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded");
-                    return 0;
+                    goto vm_raise;
                 }
                 if (stack_count < fn->arity) {
                     snprintf(result->error, sizeof(result->error), "%s", "not enough call arguments");
-                    return 0;
+                    goto vm_raise;
                 }
                 size_t base = stack_count - fn->arity;
                 BalVmFrame *callee = &frames[frame_count + 1];
@@ -844,16 +863,44 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 stack_count = base;
                 if (stack_count >= BAL_BC_MAX_STACK) {
                     snprintf(result->error, sizeof(result->error), "%s", "operand stack overflow");
-                    return 0;
+                    goto vm_raise;
                 }
                 stack[stack_count++] = returned;
                 ip = return_ip;
                 continue;
             }
+            case BAL_BC_TRY_BEGIN: {
+                if (handler_count >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "try/catch nesting limit exceeded"); goto vm_raise; }
+                BalVmHandler *handler = &handlers[handler_count++];
+                handler->target = (size_t)(in.operand >> 7);
+                handler->local_slot = in.operand & 127;
+                handler->stack_count = stack_count;
+                handler->frame_count = frame_count;
+                break;
+            }
+            case BAL_BC_TRY_END:
+                if (!handler_count) { snprintf(result->error, sizeof(result->error), "%s", "TRY_END without active handler"); goto vm_raise; }
+                handler_count--;
+                break;
             default:
                 snprintf(result->error, sizeof(result->error), "%s", "invalid opcode");
-                return 0;
+                goto vm_raise;
         }
         ip++;
+        continue;
+vm_raise:
+        if (handler_count) {
+            BalVmHandler handler = handlers[--handler_count];
+            while (frame_count > handler.frame_count) frame_count--;
+            stack_count = handler.stack_count;
+            BalVmValue caught = {0};
+            caught.type = BAL_VM_STRING;
+            snprintf(caught.string, sizeof(caught.string), "%s", result->error[0] ? result->error : "Runtime error");
+            frames[handler.frame_count].locals[handler.local_slot] = caught;
+            result->error[0] = '\0';
+            ip = handler.target;
+            continue;
+        }
+        return 0;
     }
 }

@@ -64,7 +64,9 @@ typedef enum {
     BAL_BC_ARRAY_REMOVE,
     BAL_BC_RANGE_CHECK,
     BAL_BC_MAKE_CLOSURE,
-    BAL_BC_CALL_CLOSURE
+    BAL_BC_CALL_CLOSURE,
+    BAL_BC_TRY_BEGIN,
+    BAL_BC_TRY_END
 } BalOpcode;
 
 typedef struct {

@@ -48,3 +48,7 @@ Full BAL class semantics (complete class semantics), modules, exceptions, closur
 7. **Parity gate:** run conformance tests against both engines for the supported subset. (Not started.)
 8. **Opt-in VM:** add an explicit CLI switch; keep AST execution as default. (Not started.)
 9. **Default decision:** only after correctness, sanitizer and benchmark evidence. (Not started.)
+
+## Exception handling
+
+The bytecode compiler lowers `try { ... } catch error_name { ... }` into handler registration and cleanup instructions. Runtime errors unwind to the nearest active handler, restore its operand-stack and call-frame state, and bind the error message as a string in the catch variable. Nested handlers and errors propagated from called functions are supported. A catch handler is scoped to the active VM execution; uncaught errors still fail execution.
