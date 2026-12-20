@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-typedef struct { const BalTokenList *t; size_t pos; BalParseError *e; int failed; int in_interface; int allow_abstract; } Parser;
+typedef struct { const BalTokenList *t; size_t pos; BalParseError *e; int failed; int in_interface; int allow_abstract; char generic_type[32]; } Parser;
 static BalToken *cur(Parser*p){return &p->t->items[p->pos];}
 static BalToken *prev(Parser*p){return &p->t->items[p->pos?p->pos-1:0];}
 static int is(Parser*p,BalTokenType t){return cur(p)->type==t;}
@@ -32,6 +32,20 @@ static int parse_type_name(Parser *p, char *out, size_t capacity, size_t *used) 
     }
     return 1;
 }
+static void normalize_generic_type(Parser *p, char *type, size_t capacity) {
+    if (!p->generic_type[0] || !type[0]) return;
+    size_t g = strlen(p->generic_type), n = strlen(type);
+    char result[100]; size_t w = 0;
+    for (size_t i = 0; i < n;) {
+        if (strncmp(type + i, p->generic_type, g) == 0 &&
+            (i == 0 || !(type[i-1] == '_' || (type[i-1] >= 'a' && type[i-1] <= 'z') || (type[i-1] >= 'A' && type[i-1] <= 'Z') || (type[i-1] >= '0' && type[i-1] <= '9'))) &&
+            (i + g == n || !(type[i+g] == '_' || (type[i+g] >= 'a' && type[i+g] <= 'z') || (type[i+g] >= 'A' && type[i+g] <= 'Z') || (type[i+g] >= '0' && type[i+g] <= '9')))) {
+            if (w + 3 >= sizeof(result)) return;
+            memcpy(result + w, "any", 3); w += 3; i += g;
+        } else { if (w + 1 >= sizeof(result)) return; result[w++] = type[i++]; }
+    }
+    result[w] = 0; snprintf(type, capacity, "%s", result);
+}
 static int parse_type_annotation(Parser *p, char *out, size_t capacity) {
     size_t used = 0;
     if (is(p, BAL_T_FUNCTION)) {
@@ -41,6 +55,7 @@ static int parse_type_annotation(Parser *p, char *out, size_t capacity) {
     }
     if (!parse_type_name(p, out, capacity, &used)) return 0;
     out[used] = 0;
+    normalize_generic_type(p, out, capacity);
     return 1;
 }
 static BalAstNode *parse_expr(Parser*p);
@@ -228,6 +243,12 @@ static BalAstNode *parse_statement(Parser*p){
   n=node(BAL_N_FUNCTION,tok);
   if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected function name");goto bad;}
   append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;
+  char saved_generic[32]; snprintf(saved_generic,sizeof(saved_generic),"%s",p->generic_type); p->generic_type[0]=0;
+  if (take(p, BAL_T_LESS)) {
+   if (!is(p,BAL_T_IDENTIFIER) || cur(p)->length == 0 || cur(p)->length >= sizeof(p->generic_type)) { fail(p,"expected generic type parameter"); goto bad; }
+   memcpy(p->generic_type,cur(p)->start,cur(p)->length); p->generic_type[cur(p)->length]=0; p->pos++;
+   if (!take(p,BAL_T_GREATER)) { fail(p,"expected '>' after generic type parameter"); goto bad; }
+  }
   if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after function name");goto bad;}
   BalAstNode*params=node(BAL_N_PARAMETERS,tok);if(!params)goto bad;
   while(!is(p,BAL_T_RIGHT_PAREN)&&!p->failed){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parameter name");break;}BalAstNode *param=node(BAL_N_IDENTIFIER,*cur(p));p->pos++;if(take(p,BAL_T_COLON)){if(!parse_type_annotation(p,param->declared_type,sizeof(param->declared_type))){fail(p,"expected valid parameter type after colon");bal_ast_free(param);break;}}append(params,param);if(!take(p,BAL_T_COMMA))break;}
@@ -243,7 +264,7 @@ static BalAstNode *parse_statement(Parser*p){
    append(ret,value);append(a,ret);
   }else{separators(p);a=parse_block(p);if(!a)goto bad;}
   if(return_type[0])snprintf(a->declared_type,sizeof(a->declared_type),"%s",return_type);
-  append(n,a);return n;
+  append(n,a); snprintf(p->generic_type,sizeof(p->generic_type),"%s",saved_generic); return n;
  }
  if(is(p,BAL_T_IDENTIFIER)&&p->pos+1<p->t->count&&(p->t->items[p->pos+1].type==BAL_T_LEFT_PAREN||(p->pos+3<p->t->count&&p->t->items[p->pos+1].type==BAL_T_DOT&&p->t->items[p->pos+3].type==BAL_T_LEFT_PAREN))){
   a=parse_expr(p);if(!a)goto bad;
@@ -276,4 +297,4 @@ static BalAstNode *parse_statement(Parser*p){
 bad:bal_ast_free(n);bal_ast_free(a);return NULL;
 }
 static BalAstNode *parse_block(Parser*p){if(!take(p,BAL_T_LEFT_BRACE)){fail(p,"expected '{' to begin block");return NULL;}BalAstNode*b=node(BAL_N_BLOCK,*prev(p));if(!b)return NULL;separators(p);while(!is(p,BAL_T_RIGHT_BRACE)&&!is(p,BAL_T_EOF)&&!p->failed){size_t before=p->pos;BalAstNode*s=parse_statement(p);if(!s){bal_ast_free(b);return NULL;}append(b,s);if(p->pos==before){fail(p,"parser made no progress");bal_ast_free(b);return NULL;}if(!is(p,BAL_T_RIGHT_BRACE)&&!is(p,BAL_T_NEWLINE)&&!is(p,BAL_T_EOF)){fail(p,"expected a newline or '}' after statement");bal_ast_free(b);return NULL;}separators(p);}if(!take(p,BAL_T_RIGHT_BRACE)){fail(p,"expected '}' to close block");bal_ast_free(b);return NULL;}return b;}
-int bal_parse(const BalTokenList*t,BalAstNode**root,BalParseError*e){if(root)*root=NULL;if(!t||!root||!t->items||!t->count)return 0;if(e)memset(e,0,sizeof(*e));Parser p={t,0,e,0,0,0};BalToken start=*cur(&p);BalAstNode*r=node(BAL_N_PROGRAM,start);if(!r)return 0;separators(&p);while(!is(&p,BAL_T_EOF)&&!p.failed){size_t before=p.pos;BalAstNode*s=parse_statement(&p);if(!s){p.failed=1;break;}append(r,s);if(!is(&p,BAL_T_NEWLINE)&&!is(&p,BAL_T_EOF)&&!is(&p,BAL_T_RIGHT_BRACE)){fail(&p,"expected a newline after statement");break;}separators(&p);if(before==p.pos){fail(&p,"parser made no progress");break;}}if(p.failed){bal_ast_free(r);return 0;}*root=r;return 1;}
+int bal_parse(const BalTokenList*t,BalAstNode**root,BalParseError*e){if(root)*root=NULL;if(!t||!root||!t->items||!t->count)return 0;if(e)memset(e,0,sizeof(*e));Parser p={t,0,e,0,0,0,{0}};BalToken start=*cur(&p);BalAstNode*r=node(BAL_N_PROGRAM,start);if(!r)return 0;separators(&p);while(!is(&p,BAL_T_EOF)&&!p.failed){size_t before=p.pos;BalAstNode*s=parse_statement(&p);if(!s){p.failed=1;break;}append(r,s);if(!is(&p,BAL_T_NEWLINE)&&!is(&p,BAL_T_EOF)&&!is(&p,BAL_T_RIGHT_BRACE)){fail(&p,"expected a newline after statement");break;}separators(&p);if(before==p.pos){fail(&p,"parser made no progress");break;}}if(p.failed){bal_ast_free(r);return 0;}*root=r;return 1;}

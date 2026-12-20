@@ -496,7 +496,7 @@ static int vm_collection_annotation(const char *expected, const char *kind,
 }
 
 static int vm_value_matches_type(const BalVmValue *value, const char *expected) {
-    if (!value || !expected || !expected[0]) return 1;
+    if (!value || !expected || !expected[0] || strcmp(expected, "any") == 0) return 1;
     int matches = (strcmp(expected, "number") == 0 && value->type == BAL_VM_NUMBER) ||
         (strcmp(expected, "string") == 0 && value->type == BAL_VM_STRING) ||
         (strcmp(expected, "array") == 0 && value->type == BAL_VM_ARRAY) ||

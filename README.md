@@ -283,6 +283,22 @@ function echo(value: string): string => value
 
 The bytecode VM enforces argument types, return types, and missing returns.
 
+Named functions also accept one generic type parameter, inferred dynamically at
+runtime. Generic placeholders are currently permissive (`any`): this enables
+reusable functions over different value and collection types, but does not yet
+provide compile-time inference or same-type constraints across multiple uses of
+`T`.
+
+```bal
+function identity<T>(value: T): T { return value }
+function first<T>(items: array<T>): T { return items[0] }
+function wrap<T>(value: T): array<T> { return [value] }
+
+show(identity("BAL"))
+show(first([10, 20, 30]))
+show(wrap("Josiah"))
+```
+
 ### Typed class fields
 
 Class fields can declare runtime-checked types. The bytecode VM checks field defaults during object construction and validates every later assignment, including inherited and static fields:

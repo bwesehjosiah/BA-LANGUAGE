@@ -241,6 +241,21 @@ function echo(value: string): string => value
 
 The bytecode VM validates annotated arguments when functions and methods are called, and validates explicit return values. It also reports a runtime error if a function with a declared return type reaches its implicit end without returning a value. Supported annotations include built-in value types and specific enum names.
 
+Named functions support one generic type parameter, including its use inside
+nested collection annotations:
+
+```bal
+function identity<T>(value: T): T { return value }
+function first<T>(items: array<T>): T { return items[0] }
+function nested<T>(items: array<array<T>>): array<T> { return items[0] }
+```
+
+Generic placeholders currently normalize to the permissive runtime type `any`.
+This provides reusable functions across value types, but generic constraints,
+compile-time inference, explicit type arguments at call sites, and enforcement
+that repeated occurrences of `T` have one identical concrete type are not yet
+implemented. Generic declarations are currently limited to one type parameter.
+
 ## Typed class fields
 
 Instance and static class fields support the same runtime type annotations as typed variables. The bytecode VM checks a field's initial value during construction and every later property write. Inherited field metadata is resolved through the runtime class hierarchy, so assignments to inherited typed fields are checked as well. Supported field types include built-in value types and specific enum names.

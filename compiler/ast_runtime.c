@@ -394,7 +394,7 @@ static int variable_index(const char *name) {
     return -1;
 }
 static int value_matches_declared_type(const char *type, AstValue value) {
-    if (!type || !type[0]) return 1;
+    if (!type || !type[0] || strcmp(type,"any")==0) return 1;
     if (strcmp(type,"number")==0) return !value.is_string&&!value.is_array&&!value.is_map&&!value.is_object&&!value.is_enum&&!value.is_remember;
     if (strcmp(type,"string")==0) return value.is_string;
     if (strcmp(type,"array")==0) return value.is_array;
