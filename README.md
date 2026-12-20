@@ -73,6 +73,19 @@ Built-in annotation names are `number`, `string`, `array`, `map`, `object`,
 specific enum type. Initial values and later assignments are checked. Typed
 local declarations currently run through the AST runtime; the bytecode compiler
 intentionally selects the AST fallback for them.
+Functions and methods can also annotate parameters and return values:
+
+```bal
+function add(left: number, right: number): number {
+    return left + right
+}
+
+function echo(value: string): string => value
+```
+
+BAL validates arguments at each call and validates returned values. Typed
+function signatures currently use the AST runtime fallback; the bytecode VM
+will not silently execute them without those checks.
 
 ### Variables, expressions and control flow
 

@@ -78,6 +78,11 @@ built-in type names are `number`, `string`, `array`, `map`, `object`, `enum`, an
 `function`; a declared enum name checks that specific enum. Initializers and
 subsequent assignments are validated. Typed declarations deliberately trigger
 AST fallback in the CLI while equivalent bytecode VM support is not yet implemented.
+Function and method parameters may use the same annotations, and a function may
+annotate its return type after `)`. Calls validate argument values before the
+body runs; returned values are checked before the call completes. Typed function
+signatures deliberately use AST fallback, including methods nested in classes,
+until the bytecode VM has equivalent runtime enforcement.
 
 The bytecode compiler and VM also support first-assignment variable creation
 and `repeat` loops. Bytecode repeat counts are checked at runtime for whole

@@ -620,6 +620,20 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
     return compile_error(error, "unsupported AST node in numeric expression");
 }
 
+static int contains_typed_function_signature(const BalAstNode *node) {
+    for (; node; node = node->next) {
+        if (node->kind == BAL_N_FUNCTION) {
+            const BalAstNode *params = node->child ? node->child->next : NULL;
+            const BalAstNode *body = params ? params->next : NULL;
+            if (body && body->declared_type[0]) return 1;
+            for (const BalAstNode *param = params && params->kind == BAL_N_PARAMETERS ? params->child : NULL; param; param = param->next)
+                if (param->declared_type[0]) return 1;
+        }
+        if (contains_typed_function_signature(node->child)) return 1;
+    }
+    return 0;
+}
+
 static int finish_program(BalBytecode *program, BalBytecodeCompileError *error) {
     char verify_error[128];
     if (!bal_bytecode_emit(program, BAL_BC_RETURN, 0))
@@ -1116,6 +1130,8 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
     expanded_root.kind = BAL_N_PROGRAM;
     expanded_root.child = import_roots[0].child;
     root = &expanded_root;
+    if (contains_typed_function_signature(root->child))
+        return compile_error(error, "typed function signatures currently use the AST runtime");
     bal_bytecode_init(program);
     compiled_function_count = 0;
     compiled_remember_count = 0;
@@ -1152,6 +1168,11 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         if (!name || name->kind != BAL_N_IDENTIFIER || !params ||
             params->kind != BAL_N_PARAMETERS || !body || body->kind != BAL_N_BLOCK || body->next)
             return compile_error(error, "malformed function declaration");
+        if (body->declared_type[0])
+            return compile_error(error, "typed function returns currently use the AST runtime");
+        for (const BalAstNode *param = params->child; param; param = param->next)
+            if (param->declared_type[0])
+                return compile_error(error, "typed function parameters currently use the AST runtime");
         if (compiled_function_count >= BAL_BC_MAX_FUNCTIONS)
             return compile_error(error, "bytecode function limit exceeded");
         for (size_t i = 0; i < compiled_function_count; ++i)
