@@ -90,6 +90,8 @@ typedef struct {
     int is_private;
     int is_protected;
     int is_closure;
+    int parameter_type_strings[BAL_BC_MAX_LOCALS];
+    int return_type_string;
 } BalBytecodeFunction;
 
 typedef struct { int owner_class; int name_string; int is_static; int is_private; int is_protected; } BalBytecodeField;

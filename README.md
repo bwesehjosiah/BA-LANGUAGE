@@ -254,3 +254,17 @@ BAL is actively evolving and is not yet a stable 1.0 language specification. Som
 ## Design and roadmap
 
 See docs/LANGUAGE_DESIGN.md for design principles, implemented capabilities, known gaps and the engineering roadmap. New features should include examples, regression tests and documentation before being treated as stable.
+
+### Typed function signatures
+
+BAL supports runtime-checked parameter and return annotations for functions and methods:
+
+```bal
+function add(left: number, right: number): number {
+    return left + right
+}
+
+function echo(value: string): string => value
+```
+
+The bytecode VM enforces argument types, return types, and missing returns.

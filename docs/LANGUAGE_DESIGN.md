@@ -227,3 +227,17 @@ For every improvement:
 ## Immediate priority: hardening before major features
 
 Before adding another large language feature, prioritize correctness and maintainability: reconcile documentation with actual behavior, ensure every implemented subsystem runs in CI, audit memory/resource cleanup, improve diagnostics, and test interactions between features. The goal is a reliable foundation rather than a longer feature checklist.
+
+## Typed function signatures
+
+BAL functions and class methods support optional parameter and return annotations:
+
+```bal
+function add(left: number, right: number): number {
+    return left + right
+}
+
+function echo(value: string): string => value
+```
+
+The bytecode VM validates annotated arguments when functions and methods are called, and validates explicit return values. It also reports a runtime error if a function with a declared return type reaches its implicit end without returning a value. Supported annotations include built-in value types and specific enum names.

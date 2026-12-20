@@ -99,7 +99,15 @@ int bal_bytecode_add_function(BalBytecode *program, size_t entry, size_t end,
         arity > local_count || local_count > BAL_BC_MAX_LOCALS ||
         entry >= end || end > BAL_BC_MAX_INSTRUCTIONS) return -1;
     size_t index = program->function_count++;
-    program->functions[index] = (BalBytecodeFunction){entry, end, local_count, arity, -1, -1, 0, 0, 0, 0, 0};
+    memset(&program->functions[index], 0, sizeof(program->functions[index]));
+    program->functions[index].entry = entry;
+    program->functions[index].end = end;
+    program->functions[index].local_count = local_count;
+    program->functions[index].arity = arity;
+    program->functions[index].owner_class = -1;
+    program->functions[index].method_name_string = -1;
+    program->functions[index].return_type_string = -1;
+    for (size_t i = 0; i < BAL_BC_MAX_LOCALS; ++i) program->functions[index].parameter_type_strings[i] = -1;
     return (int)index;
 }
 
@@ -402,6 +410,11 @@ int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_si
             fn->local_count > BAL_BC_MAX_LOCALS ||
             (fn->is_closure && (fn->is_method || fn->is_static || fn->arity != 0 || fn->local_count < 1)))
             return set_error(error, error_size, "invalid function metadata");
+        if (fn->return_type_string >= 0 && (size_t)fn->return_type_string >= program->string_count)
+            return set_error(error, error_size, "invalid function return type metadata");
+        for (size_t pi = 0; pi < fn->arity; ++pi)
+            if (fn->parameter_type_strings[pi] >= 0 && (size_t)fn->parameter_type_strings[pi] >= program->string_count)
+                return set_error(error, error_size, "invalid function parameter type metadata");
         if (!verify_region(program, fn->entry, fn->end, fn->local_count, error, error_size)) return 0;
         expected_entry = fn->end;
     }
@@ -452,6 +465,22 @@ static int field_access_denied(const BalBytecode *program, int class_id, const c
     }
     (void)is_write;
     return 0;
+}
+
+static int vm_value_matches_type(const BalVmValue *value, const char *expected) {
+    if (!value || !expected || !expected[0]) return 1;
+    int matches = (strcmp(expected, "number") == 0 && value->type == BAL_VM_NUMBER) ||
+        (strcmp(expected, "string") == 0 && value->type == BAL_VM_STRING) ||
+        (strcmp(expected, "array") == 0 && value->type == BAL_VM_ARRAY) ||
+        (strcmp(expected, "map") == 0 && value->type == BAL_VM_MAP) ||
+        (strcmp(expected, "object") == 0 && value->type == BAL_VM_OBJECT) ||
+        (strcmp(expected, "enum") == 0 && value->type == BAL_VM_ENUM) ||
+        (strcmp(expected, "function") == 0 && value->type == BAL_VM_CLOSURE);
+    if (!matches && value->type == BAL_VM_ENUM) {
+        size_t n = strlen(expected);
+        matches = strncmp(value->string, expected, n) == 0 && value->string[n] == '.';
+    }
+    return matches;
 }
 
 int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
@@ -533,17 +562,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 }
                 const char *expected = program->strings[in.operand];
                 BalVmValue *value = &stack[stack_count - 1];
-                int matches = (strcmp(expected, "number") == 0 && value->type == BAL_VM_NUMBER) ||
-                    (strcmp(expected, "string") == 0 && value->type == BAL_VM_STRING) ||
-                    (strcmp(expected, "array") == 0 && value->type == BAL_VM_ARRAY) ||
-                    (strcmp(expected, "map") == 0 && value->type == BAL_VM_MAP) ||
-                    (strcmp(expected, "object") == 0 && value->type == BAL_VM_OBJECT) ||
-                    (strcmp(expected, "enum") == 0 && value->type == BAL_VM_ENUM) ||
-                    (strcmp(expected, "function") == 0 && value->type == BAL_VM_CLOSURE);
-                if (!matches && value->type == BAL_VM_ENUM) {
-                    size_t n = strlen(expected);
-                    matches = strncmp(value->string, expected, n) == 0 && value->string[n] == '.';
-                }
+                int matches = vm_value_matches_type(value, expected);
                 if (!matches) {
                     const char *received = value->type == BAL_VM_NUMBER ? "number" :
                         value->type == BAL_VM_STRING ? "string" : value->type == BAL_VM_ARRAY ? "array" :
@@ -641,6 +660,12 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     snprintf(result->error, sizeof(result->error), "%s method access denied: '%s'", fn->is_private ? "private" : "protected", program->strings[name_index]); goto vm_raise;
                 }
                 if (fn->arity != argc + 1) { snprintf(result->error, sizeof(result->error), "method '%s' argument count mismatch", program->strings[name_index]); goto vm_raise; }
+                for (size_t ai = 0; ai < argc; ++ai) {
+                    int ti = fn->parameter_type_strings[ai + 1];
+                    if (ti >= 0 && ((size_t)ti >= program->string_count || !vm_value_matches_type(&stack[base + ai + 1], program->strings[ti]))) {
+                        snprintf(result->error, sizeof(result->error), "type error: parameter %zu of method '%s' requires %s.", ai + 1, program->strings[name_index], ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
+                    }
+                }
                 if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); goto vm_raise; }
                 BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
                 callee->return_ip = ip + 1; callee->stack_base = base; callee->function_index = (size_t)method_index; callee->closure_id = -1;
@@ -671,6 +696,13 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     snprintf(result->error, sizeof(result->error), "%s static method access denied: '%s'", fn->is_private ? "private" : "protected", program->strings[name_index]); goto vm_raise;
                 }
                 if (fn->arity != argc) { snprintf(result->error, sizeof(result->error), "static method '%s' argument count mismatch", program->strings[name_index]); goto vm_raise; }
+                size_t arg_base = stack_count - argc;
+                for (size_t ai = 0; ai < argc; ++ai) {
+                    int ti = fn->parameter_type_strings[ai];
+                    if (ti >= 0 && ((size_t)ti >= program->string_count || !vm_value_matches_type(&stack[arg_base + ai], program->strings[ti]))) {
+                        snprintf(result->error, sizeof(result->error), "type error: parameter %zu of static method '%s' requires %s.", ai + 1, program->strings[name_index], ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
+                    }
+                }
                 if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); goto vm_raise; }
                 size_t base = stack_count - argc;
                 BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
@@ -954,6 +986,15 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     goto vm_raise;
                 }
                 size_t base = stack_count - fn->arity;
+                for (size_t ai = 0; ai < fn->arity; ++ai) {
+                    int type_index = fn->parameter_type_strings[ai];
+                    if (type_index >= 0 && ((size_t)type_index >= program->string_count ||
+                        !vm_value_matches_type(&stack[base + ai], program->strings[type_index]))) {
+                        snprintf(result->error, sizeof(result->error), "type error: parameter %zu of function requires %s.", ai + 1,
+                                 type_index >= 0 && (size_t)type_index < program->string_count ? program->strings[type_index] : "valid type");
+                        goto vm_raise;
+                    }
+                }
                 BalVmFrame *callee = &frames[frame_count + 1];
                 memset(callee, 0, sizeof(*callee));
                 callee->return_ip = ip + 1;
@@ -968,6 +1009,17 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 continue;
             }
             case BAL_BC_RETURN: {
+                if (frame_count > 0) {
+                    const BalBytecodeFunction *return_fn = &program->functions[frames[frame_count].function_index];
+                    int ti = return_fn->return_type_string;
+                    if (ti >= 0 && in.operand == 1) {
+                        snprintf(result->error, sizeof(result->error), "type error: function is declared to return %s but did not return a value.",
+                                 (size_t)ti < program->string_count ? program->strings[ti] : "a valid type"); goto vm_raise;
+                    }
+                    if (ti >= 0 && ((size_t)ti >= program->string_count || !vm_value_matches_type(&stack[stack_count - 1], program->strings[ti]))) {
+                        snprintf(result->error, sizeof(result->error), "type error: function return requires %s.", ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
+                    }
+                }
                 BalVmValue returned = stack[--stack_count];
                 if (frame_count == 0) {
                     result->type = returned.type;
