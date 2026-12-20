@@ -172,9 +172,13 @@ int main(void) {
     if (!run_program("let user = object()\nset_property(user, \"name\", \"Josiah\")\nshow(has_property(user, \"name\"))\n", 1.0)) return 1;
     if (!run_program("let user = object()\nshow(has_property(user, \"missing\"))\n", 0.0)) return 1;
     if (!run_program("class User {\n let age = 21\n}\nlet user = User()\nshow(user.age)\n", 21.0)) return 1;
+    if (!run_program("class User {\n let age = 0\n function init(value) { this.age = value }\n}\nlet user = User(34)\nshow(user.age)\n", 34.0)) return 1;
+    if (!run_program("class Counter {\n let value = 4\n function add(amount) { this.value = this.value + amount }\n function read() { return this.value }\n}\nlet counter = Counter()\ncounter.add(6)\nshow(counter.read())\n", 10.0)) return 1;
+    if (!run_string_program("class Person {\n let name = \"Unknown\"\n function init(value) { this.name = value }\n function get_name() { return this.name }\n}\nlet person = Person(\"Josiah\")\nshow(person.get_name())\n", "Josiah")) return 1;
     if (!run_string_program("class User {\n let name = \"Josiah\"\n}\nlet user = User()\nshow(user.name)\n", "Josiah")) return 1;
     if (!run_program("class User {\n let age = 18\n}\nlet first = User()\nlet second = User()\nfirst.age = 25\nshow(second.age)\n", 18.0)) return 1;
     if (!rejects_program("class User {\n let age = 18\n}\nlet user = User(21)\nshow(user.age)\n")) return 1;
+    if (!rejects_program("class User {\n function init(value) { this.age = value }\n}\nlet user = User()\nshow(user.age)\n")) return 1;
     if (!run_program("let user = object()\nset_property(user, \"age\", 21)\nshow(user.age)\n", 21.0)) return 1;
     if (!run_program("let user = object()\nuser.age = 22\nshow(user.age)\n", 22.0)) return 1;
     if (!run_program("let outer = object()\nlet inner = object()\nset_property(inner, \"score\", 99)\nset_property(outer, \"profile\", inner)\nshow(get_property(get_property(outer, \"profile\"), \"score\"))\n", 99.0)) return 1;

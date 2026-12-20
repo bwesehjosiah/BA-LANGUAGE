@@ -13,6 +13,7 @@ typedef struct {
 static const BalAstNode *compiled_functions[BAL_BC_MAX_FUNCTIONS];
 static BalToken compiled_function_names[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_function_arities[BAL_BC_MAX_FUNCTIONS];
+static int compiled_function_is_method[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_function_count;
 static const BalAstNode *compiled_classes[BAL_BC_MAX_FUNCTIONS];
 static BalToken compiled_class_names[BAL_BC_MAX_FUNCTIONS];
@@ -139,6 +140,32 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         return 1;
     }
 
+    if (node->kind == BAL_N_METHOD_CALL) {
+        const BalAstNode *receiver = node->child;
+        const BalAstNode *method = receiver ? receiver->next : NULL;
+        const BalAstNode *args = method ? method->next : NULL;
+        if (!receiver || !method || method->kind != BAL_N_IDENTIFIER || !args ||
+            args->kind != BAL_N_ARGUMENTS || args->next)
+            return compile_error(error, "malformed instance method call");
+        size_t fn_index = compiled_function_count;
+        for (size_t i = 0; i < compiled_function_count; ++i)
+            if (compiled_function_is_method[i] && same_name(compiled_function_names[i], method->token)) {
+                fn_index = i; break;
+            }
+        if (fn_index == compiled_function_count)
+            return compile_error(error, "unknown instance method in bytecode class");
+        size_t argc = 1;
+        if (!emit_expression(receiver, program, locals, error)) return 0;
+        for (const BalAstNode *arg = args->child; arg; arg = arg->next) {
+            if (!emit_expression(arg, program, locals, error)) return 0;
+            argc++;
+        }
+        if (compiled_function_arities[fn_index] != argc)
+            return compile_error(error, "instance method argument count mismatch");
+        return bal_bytecode_emit(program, BAL_BC_CALL, (int)fn_index) ||
+               compile_error(error, "method call emission failed");
+    }
+
     if (node->kind == BAL_N_CALL) {
         const BalAstNode *callee = node->child;
         const BalAstNode *args = callee ? callee->next : NULL;
@@ -152,7 +179,6 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         for (size_t i = 0; i < compiled_class_count; ++i)
             if (same_name(compiled_class_names[i], callee->token)) { class_index = i; break; }
         if (class_index < compiled_class_count) {
-            if (args->child) return compile_error(error, "bytecode class subset currently supports field-only classes without constructor arguments");
             const BalAstNode *class_node = compiled_classes[class_index];
             const BalAstNode *class_name = class_node->child;
             const BalAstNode *interfaces = class_name ? class_name->next : NULL;
@@ -162,8 +188,14 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
                 return compile_error(error, "bytecode classes currently do not support inheritance or interfaces");
             if (!bal_bytecode_emit(program, BAL_BC_OBJECT_NEW, 0))
                 return compile_error(error, "bytecode instruction limit exceeded");
+            const BalAstNode *initializer = NULL;
+            for (const BalAstNode *member = body->child; member; member = member->next)
+                if (member->kind == BAL_N_FUNCTION && member->child &&
+                    member->child->token.length == 4 && memcmp(member->child->token.start, "init", 4) == 0)
+                    initializer = member;
             for (const BalAstNode *field = body->child; field; field = field->next) {
-                if (field->kind != BAL_N_LET || field->is_static || field->visibility != 0)
+                if (field->kind != BAL_N_LET) continue;
+                if (field->is_static || field->visibility != 0)
                     return compile_error(error, "bytecode classes currently support public instance fields only");
                 const BalAstNode *field_name = field->child;
                 const BalAstNode *initial = field_name ? field_name->next : NULL;
@@ -182,6 +214,20 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
                     !bal_bytecode_emit(program, BAL_BC_POP, 0))
                     return error && error->message[0] ? 0 : compile_error(error, "class field initialization emission failed");
             }
+            size_t argc = 0; for (const BalAstNode *a = args->child; a; a = a->next) argc++;
+            if (initializer) {
+                size_t fn_index = compiled_function_count;
+                for (size_t i = 0; i < compiled_function_count; ++i)
+                    if (compiled_functions[i] == initializer) { fn_index = i; break; }
+                if (fn_index == compiled_function_count || compiled_function_arities[fn_index] != argc + 1)
+                    return compile_error(error, "class constructor argument count mismatch or unsupported init method");
+                if (!bal_bytecode_emit(program, BAL_BC_DUP, 0)) return compile_error(error, "bytecode instruction limit exceeded");
+                for (const BalAstNode *arg = args->child; arg; arg = arg->next)
+                    if (!emit_expression(arg, program, locals, error)) return 0;
+                if (!bal_bytecode_emit(program, BAL_BC_CALL, (int)fn_index) ||
+                    !bal_bytecode_emit(program, BAL_BC_POP, 0))
+                    return compile_error(error, "constructor call emission failed");
+            } else if (argc != 0) return compile_error(error, "class has no init() constructor for supplied arguments");
             return 1;
         }
         BalOpcode map_opcode; int is_map_builtin = 1; size_t expected = 0;
@@ -420,6 +466,7 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         compiled_functions[compiled_function_count] = node;
         compiled_function_names[compiled_function_count] = name->token;
         compiled_function_arities[compiled_function_count] = arity;
+        compiled_function_is_method[compiled_function_count] = 0;
         compiled_function_count++;
     }
 
@@ -443,6 +490,36 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         compiled_class_count++;
     }
 
+    for (size_t c = 0; c < compiled_class_count; ++c) {
+        const BalAstNode *name = compiled_classes[c]->child;
+        const BalAstNode *interfaces = name ? name->next : NULL;
+        const BalAstNode *body = interfaces ? interfaces->next : NULL;
+        for (const BalAstNode *method = body ? body->child : NULL; method; method = method->next) {
+            if (method->kind != BAL_N_FUNCTION) continue;
+            const BalAstNode *method_name = method->child;
+            const BalAstNode *params = method_name ? method_name->next : NULL;
+            const BalAstNode *method_body = params ? params->next : NULL;
+            if (!method_name || !params || params->kind != BAL_N_PARAMETERS || !method_body || method_body->kind != BAL_N_BLOCK || method_body->next || method->is_abstract || method->is_static)
+                return compile_error(error, "bytecode class methods must be concrete instance methods");
+            if (compiled_function_count >= BAL_BC_MAX_FUNCTIONS)
+                return compile_error(error, "bytecode function limit exceeded");
+            for (size_t i = 0; i < compiled_function_count; ++i)
+                if (same_name(compiled_function_names[i], method_name->token))
+                    return compile_error(error, "duplicate bytecode function or method name");
+            size_t arity = 1;
+            for (const BalAstNode *param = params->child; param; param = param->next) {
+                for (const BalAstNode *prior = params->child; prior != param; prior = prior->next)
+                    if (same_name(prior->token, param->token)) return compile_error(error, "duplicate method parameter");
+                arity++;
+            }
+            compiled_functions[compiled_function_count] = method;
+            compiled_function_names[compiled_function_count] = method_name->token;
+            compiled_function_arities[compiled_function_count] = arity;
+            compiled_function_is_method[compiled_function_count] = 1;
+            compiled_function_count++;
+        }
+    }
+
     /* Main-program local zero captures the most recent show result. */
     locals.base = 1;
     if (!emit_statements(root->child, program, &locals, error)) return 0;
@@ -463,6 +540,12 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
         const BalAstNode *body = params->next;
         LocalTable function_locals = {0};
         function_locals.base = 0;
+        if (compiled_function_is_method[i]) {
+            BalToken this_token = function->token;
+            this_token.start = "this"; this_token.length = 4;
+            if (add_local(&function_locals, this_token) < 0)
+                return compile_error(error, "method receiver local allocation failed");
+        }
         for (const BalAstNode *param = params->child; param; param = param->next)
             if (add_local(&function_locals, param->token) < 0)
                 return compile_error(error, "function parameter limit exceeded");
