@@ -1,0 +1,44 @@
+#ifndef BAL_BYTECODE_H
+#define BAL_BYTECODE_H
+
+#include <stddef.h>
+
+#define BAL_BC_MAX_INSTRUCTIONS 1024
+#define BAL_BC_MAX_CONSTANTS 256
+#define BAL_BC_MAX_STACK 256
+
+typedef enum {
+    BAL_BC_CONSTANT = 0,
+    BAL_BC_ADD,
+    BAL_BC_SUBTRACT,
+    BAL_BC_MULTIPLY,
+    BAL_BC_DIVIDE,
+    BAL_BC_NEGATE,
+    BAL_BC_RETURN
+} BalOpcode;
+
+typedef struct {
+    BalOpcode opcode;
+    int operand;
+} BalInstruction;
+
+typedef struct {
+    BalInstruction instructions[BAL_BC_MAX_INSTRUCTIONS];
+    size_t instruction_count;
+    double constants[BAL_BC_MAX_CONSTANTS];
+    size_t constant_count;
+} BalBytecode;
+
+typedef struct {
+    double value;
+    char error[128];
+} BalVmResult;
+
+void bal_bytecode_init(BalBytecode *program);
+int bal_bytecode_add_constant(BalBytecode *program, double value);
+int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand);
+int bal_bytecode_verify(const BalBytecode *program, char *error, size_t error_size);
+int bal_vm_execute(const BalBytecode *program, BalVmResult *result);
+const char *bal_opcode_name(BalOpcode opcode);
+
+#endif

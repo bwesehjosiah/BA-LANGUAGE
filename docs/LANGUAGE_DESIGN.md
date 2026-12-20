@@ -99,8 +99,8 @@ The sanitizer regression `tests/test_runtime_gc.sh` exercises long while/range/f
 
 ### Portability and performance
 - Run the same conformance suite on supported platforms.
-- Add benchmarks before making performance claims.
-- Consider bytecode or another execution strategy only after semantics and runtime ownership are stable.
+- Add benchmarks before making performance claims. The initial numeric-loop comparison lives in `benchmarks/` and is a narrow baseline, not a general performance claim.
+- Develop a separately tested bytecode VM prototype while retaining the AST runtime as the reference engine. See `docs/BYTECODE_VM_DESIGN.md`.
 - Keep any WebAssembly or online playground runtime behavior aligned with native BAL.
 
 ## Proposed syntax direction
