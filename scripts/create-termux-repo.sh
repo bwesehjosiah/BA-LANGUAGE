@@ -36,7 +36,7 @@ cd "$REPO_DIR"
 PACKAGES_PATH="dists/stable/main/binary-aarch64/Packages"
 GZ_PATH="$PACKAGES_PATH.gz"
 {
-  printf 'Origin: BA-LANGUAGE\nLabel: BA LANGUAGE\nSuite: stable\nCodename: stable\nArchitectures: aarch64\nComponents: main\nDescription: BA LANGUAGE Termux packages\n'
+  printf 'Origin: BA-LANGUAGE\nLabel: BA LANGUAGE\nSuite: stable\nCodename: stable\nDate: %s\nArchitectures: aarch64\nComponents: main\nDescription: BA LANGUAGE Termux packages\n' "$(date -Ru)"
   printf 'SHA256:\n'
   for F in "$PACKAGES_PATH" "$GZ_PATH"; do
     printf ' %s %s %s\n' "$(sha256sum "$F" | cut -d' ' -f1)" "$(wc -c < "$F" | tr -d ' ')" "$F"

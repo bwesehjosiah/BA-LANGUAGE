@@ -55,7 +55,7 @@ jobs:
           gzip -9 -c "$INDEX/Packages" > "$INDEX/Packages.gz"
           cd repo
           {
-            printf 'Origin: BA-LANGUAGE\nLabel: BA LANGUAGE\nSuite: stable\nCodename: stable\nArchitectures: aarch64\nComponents: main\nDescription: BA LANGUAGE Termux packages\nSHA256:\n'
+            printf 'Origin: BA-LANGUAGE\nLabel: BA LANGUAGE\nSuite: stable\nCodename: stable\nDate: %s\nArchitectures: aarch64\nComponents: main\nDescription: BA LANGUAGE Termux packages\nSHA256:\n' "$(date -Ru)"
             for F in dists/stable/main/binary-aarch64/Packages dists/stable/main/binary-aarch64/Packages.gz; do
               printf ' %s %s %s\n' "$(sha256sum "$F" | cut -d' ' -f1)" "$(wc -c < "$F" | tr -d ' ')" "$F"
             done
