@@ -11,6 +11,7 @@ typedef struct {
 
 typedef struct { char key[BAL_BC_MAX_STRING]; BalVmValue value; } BalVmMapEntry;
 typedef struct { BalVmMapEntry items[BAL_BC_MAX_MAP_ITEMS]; size_t count; } BalVmMap;
+typedef struct { BalVmMapEntry properties[BAL_BC_MAX_OBJECT_PROPERTIES]; size_t count; } BalVmObject;
 
 typedef struct {
     size_t return_ip;
@@ -38,7 +39,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_POP) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_OBJECT_HAS_PROPERTY) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -84,6 +85,10 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_MAP_HAS_KEY: return "MAP_HAS_KEY";
         case BAL_BC_MAP_KEYS: return "MAP_KEYS";
         case BAL_BC_POP: return "POP";
+        case BAL_BC_OBJECT_NEW: return "OBJECT_NEW";
+        case BAL_BC_OBJECT_SET: return "OBJECT_SET";
+        case BAL_BC_OBJECT_GET: return "OBJECT_GET";
+        case BAL_BC_OBJECT_HAS_PROPERTY: return "OBJECT_HAS_PROPERTY";
         default: return "UNKNOWN";
     }
 }
@@ -109,7 +114,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_POP)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_OBJECT_HAS_PROPERTY)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -151,6 +156,17 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
                 break;
             case BAL_BC_POP:
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
+                next--;
+                break;
+            case BAL_BC_OBJECT_NEW:
+                next++;
+                break;
+            case BAL_BC_OBJECT_SET:
+                if (depth[ip] < 3) return set_error(error, error_size, "operand stack underflow");
+                next -= 2;
+                break;
+            case BAL_BC_OBJECT_GET: case BAL_BC_OBJECT_HAS_PROPERTY:
+                if (depth[ip] < 2) return set_error(error, error_size, "operand stack underflow");
                 next--;
                 break;
             case BAL_BC_MAP_NEW:
@@ -265,7 +281,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     BalVmFrame frames[BAL_BC_MAX_FRAMES];
     BalVmArray arrays[BAL_BC_MAX_ARRAYS];
     BalVmMap maps[BAL_BC_MAX_MAPS];
-    size_t array_count = 0, map_count = 0;
+    BalVmObject objects[BAL_BC_MAX_OBJECTS];
+    size_t array_count = 0, map_count = 0, object_count = 0;
     size_t stack_count = 0, steps = 0, ip = 0, frame_count = 0;
     size_t main_locals = program ? program->local_count : 0;
 
@@ -280,6 +297,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     memset(frames, 0, sizeof(frames));
     memset(arrays, 0, sizeof(arrays));
     memset(maps, 0, sizeof(maps));
+    memset(objects, 0, sizeof(objects));
     frames[0].function_index = (size_t)-1;
 
     for (;;) {
@@ -325,6 +343,32 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
             case BAL_BC_POP:
                 stack_count--;
                 break;
+            case BAL_BC_OBJECT_NEW:
+                if (object_count >= BAL_BC_MAX_OBJECTS) { snprintf(result->error, sizeof(result->error), "%s", "object storage limit exceeded"); return 0; }
+                memset(&objects[object_count], 0, sizeof(objects[object_count]));
+                stack[stack_count].type = BAL_VM_OBJECT; stack[stack_count].object_id = (int)object_count++;
+                stack_count++;
+                break;
+            case BAL_BC_OBJECT_SET: {
+                BalVmValue value = stack[--stack_count]; BalVmValue key = stack[--stack_count]; BalVmValue object = stack[--stack_count];
+                if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || key.type != BAL_VM_STRING) { snprintf(result->error, sizeof(result->error), "%s", "set_property() expects an object, string property name, and value"); return 0; }
+                BalVmObject *instance = &objects[object.object_id]; size_t i;
+                for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
+                if (i == instance->count) { if (instance->count >= BAL_BC_MAX_OBJECT_PROPERTIES) { snprintf(result->error, sizeof(result->error), "%s", "object property limit exceeded"); return 0; } snprintf(instance->properties[i].key, sizeof(instance->properties[i].key), "%s", key.string); instance->count++; }
+                instance->properties[i].value = value; stack[stack_count].type = BAL_VM_NUMBER; stack[stack_count].number = 1.0; stack_count++;
+                break;
+            }
+            case BAL_BC_OBJECT_GET: case BAL_BC_OBJECT_HAS_PROPERTY: {
+                BalVmValue key = stack[--stack_count]; BalVmValue object = stack[--stack_count];
+                if (object.type != BAL_VM_OBJECT || object.object_id < 0 || (size_t)object.object_id >= object_count || key.type != BAL_VM_STRING) { snprintf(result->error, sizeof(result->error), "%s", "object property lookup expects an object and string property name"); return 0; }
+                BalVmObject *instance = &objects[object.object_id]; size_t i;
+                for (i = 0; i < instance->count; ++i) if (strcmp(instance->properties[i].key, key.string) == 0) break;
+                if (in.opcode == BAL_BC_OBJECT_HAS_PROPERTY) { stack[stack_count].type = BAL_VM_NUMBER; stack[stack_count].number = (double)(i < instance->count); }
+                else if (i == instance->count) { snprintf(result->error, sizeof(result->error), "property '%s' does not exist", key.string); return 0; }
+                else stack[stack_count] = instance->properties[i].value;
+                stack_count++;
+                break;
+            }
             case BAL_BC_MAP_NEW:
                 if (map_count >= BAL_BC_MAX_MAPS) { snprintf(result->error, sizeof(result->error), "%s", "map storage limit exceeded"); return 0; }
                 memset(&maps[map_count], 0, sizeof(maps[map_count]));
@@ -451,6 +495,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 else if (lhs->type == BAL_VM_STRING) cmp = strcmp(lhs->string, rhs.string);
                 else if (lhs->type == BAL_VM_ARRAY) cmp = (lhs->array_id > rhs.array_id) - (lhs->array_id < rhs.array_id);
                 else if (lhs->type == BAL_VM_MAP) cmp = (lhs->map_id > rhs.map_id) - (lhs->map_id < rhs.map_id);
+                else if (lhs->type == BAL_VM_OBJECT) cmp = (lhs->object_id > rhs.object_id) - (lhs->object_id < rhs.object_id);
                 else cmp = (lhs->number > rhs.number) - (lhs->number < rhs.number);
                 int answer = in.opcode == BAL_BC_EQUAL ? cmp == 0 : in.opcode == BAL_BC_NOT_EQUAL ? cmp != 0 : in.opcode == BAL_BC_LESS ? cmp < 0 : in.opcode == BAL_BC_LESS_EQUAL ? cmp <= 0 : in.opcode == BAL_BC_GREATER ? cmp > 0 : cmp >= 0;
                 lhs->type = BAL_VM_NUMBER; lhs->number = (double)answer; }

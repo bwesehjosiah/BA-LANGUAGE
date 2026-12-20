@@ -15,6 +15,8 @@
 #define BAL_BC_MAX_ARRAY_ITEMS 64
 #define BAL_BC_MAX_MAPS 32
 #define BAL_BC_MAX_MAP_ITEMS 64
+#define BAL_BC_MAX_OBJECTS 32
+#define BAL_BC_MAX_OBJECT_PROPERTIES 64
 
 typedef enum {
     BAL_BC_CONSTANT = 0,
@@ -45,7 +47,11 @@ typedef enum {
     BAL_BC_MAP_GET,
     BAL_BC_MAP_HAS_KEY,
     BAL_BC_MAP_KEYS,
-    BAL_BC_POP
+    BAL_BC_POP,
+    BAL_BC_OBJECT_NEW,
+    BAL_BC_OBJECT_SET,
+    BAL_BC_OBJECT_GET,
+    BAL_BC_OBJECT_HAS_PROPERTY
 } BalOpcode;
 
 typedef struct {
@@ -73,8 +79,8 @@ typedef struct {
     size_t function_count;
 } BalBytecode;
 
-typedef enum { BAL_VM_NUMBER, BAL_VM_STRING, BAL_VM_ARRAY, BAL_VM_MAP } BalVmValueType;
-typedef struct { BalVmValueType type; double number; int array_id; int map_id; char string[BAL_BC_MAX_STRING]; } BalVmValue;
+typedef enum { BAL_VM_NUMBER, BAL_VM_STRING, BAL_VM_ARRAY, BAL_VM_MAP, BAL_VM_OBJECT } BalVmValueType;
+typedef struct { BalVmValueType type; double number; int array_id; int map_id; int object_id; char string[BAL_BC_MAX_STRING]; } BalVmValue;
 typedef struct { double value; BalVmValueType type; char string[BAL_BC_MAX_STRING]; char error[128]; } BalVmResult;
 
 void bal_bytecode_init(BalBytecode *program);

@@ -134,6 +134,10 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         else if (builtin_len == 3 && memcmp(builtin, "get", 3) == 0) { map_opcode = BAL_BC_MAP_GET; expected = 2; }
         else if (builtin_len == 7 && memcmp(builtin, "has_key", 7) == 0) { map_opcode = BAL_BC_MAP_HAS_KEY; expected = 2; }
         else if (builtin_len == 4 && memcmp(builtin, "keys", 4) == 0) { map_opcode = BAL_BC_MAP_KEYS; expected = 1; }
+        else if (builtin_len == 6 && memcmp(builtin, "object", 6) == 0) { map_opcode = BAL_BC_OBJECT_NEW; expected = 0; }
+        else if (builtin_len == 12 && memcmp(builtin, "set_property", 12) == 0) { map_opcode = BAL_BC_OBJECT_SET; expected = 3; }
+        else if (builtin_len == 12 && memcmp(builtin, "get_property", 12) == 0) { map_opcode = BAL_BC_OBJECT_GET; expected = 2; }
+        else if (builtin_len == 12 && memcmp(builtin, "has_property", 12) == 0) { map_opcode = BAL_BC_OBJECT_HAS_PROPERTY; expected = 2; }
         else is_map_builtin = 0;
         if (is_map_builtin) {
             if (argc != expected) return compile_error(error, "map built-in received the wrong number of arguments");
