@@ -4,7 +4,7 @@ if [[ -z "${PREFIX:-}" || ! -d "$PREFIX" ]] || ! command -v pkg >/dev/null 2>&1;
   echo "Run this installer inside Termux on Android." >&2
   exit 1
 fi
-REPO_URL="https://bwesehjosiah.github.io/BA-LANGUAGE"
+REPO_URL="https://raw.githubusercontent.com/bwesehjosiah/BA-LANGUAGE/gh-pages"
 SOURCE_FILE="$PREFIX/etc/apt/sources.list.d/ba-language.list"
 mkdir -p "$(dirname "$SOURCE_FILE")"
 printf 'deb [trusted=yes arch=aarch64] %s stable main\n' "$REPO_URL" > "$SOURCE_FILE"
