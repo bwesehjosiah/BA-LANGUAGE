@@ -260,3 +260,8 @@ Nested collection annotations are supported recursively, including forms such as
 `map<string, array<number>>`. Initialization checks descend through every nested
 collection, and type metadata is propagated to nested collections so later array
 appends/index writes and map `set()` calls remain checked even through aliases.
+
+Collection annotations are valid in function and method signatures as well as
+variable declarations. Parameters are checked before a call enters the function,
+return values are checked before leaving it, and nested collection metadata is
+propagated so mutation inside a passed or returned collection remains type-safe.

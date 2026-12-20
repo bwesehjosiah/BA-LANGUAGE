@@ -230,11 +230,11 @@ static BalAstNode *parse_statement(Parser*p){
   append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;
   if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after function name");goto bad;}
   BalAstNode*params=node(BAL_N_PARAMETERS,tok);if(!params)goto bad;
-  while(!is(p,BAL_T_RIGHT_PAREN)&&!p->failed){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parameter name");break;}BalAstNode *param=node(BAL_N_IDENTIFIER,*cur(p));p->pos++;if(take(p,BAL_T_COLON)){if(!is(p,BAL_T_IDENTIFIER)&&!is(p,BAL_T_FUNCTION)){fail(p,"expected parameter type after colon");bal_ast_free(param);break;}if(cur(p)->length==0||cur(p)->length>=sizeof(param->declared_type)){fail(p,"parameter type name is too long");bal_ast_free(param);break;}memcpy(param->declared_type,cur(p)->start,cur(p)->length);param->declared_type[cur(p)->length]=0;p->pos++;}append(params,param);if(!take(p,BAL_T_COMMA))break;}
+  while(!is(p,BAL_T_RIGHT_PAREN)&&!p->failed){if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected parameter name");break;}BalAstNode *param=node(BAL_N_IDENTIFIER,*cur(p));p->pos++;if(take(p,BAL_T_COLON)){if(!parse_type_annotation(p,param->declared_type,sizeof(param->declared_type))){fail(p,"expected valid parameter type after colon");bal_ast_free(param);break;}}append(params,param);if(!take(p,BAL_T_COMMA))break;}
   if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after parameters");bal_ast_free(params);goto bad;}
   append(n,params);
   char return_type[100]={0};
-  if(take(p,BAL_T_COLON)){if(!is(p,BAL_T_IDENTIFIER)&&!is(p,BAL_T_FUNCTION)){fail(p,"expected return type after colon");goto bad;}if(cur(p)->length==0||cur(p)->length>=sizeof(return_type)){fail(p,"return type name is too long");goto bad;}memcpy(return_type,cur(p)->start,cur(p)->length);return_type[cur(p)->length]=0;p->pos++;}
+  if(take(p,BAL_T_COLON)){if(!parse_type_annotation(p,return_type,sizeof(return_type))){fail(p,"expected valid return type after colon");goto bad;}}
   if(p->in_interface||p->allow_abstract){a=node(BAL_N_BLOCK,tok);n->is_abstract=1;}
   else if(take(p,BAL_T_ARROW)){
    BalAstNode *value=parse_expr(p);if(!value)goto bad;

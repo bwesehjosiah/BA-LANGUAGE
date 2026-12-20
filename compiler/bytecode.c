@@ -786,9 +786,13 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 if (fn->arity != argc + 1) { snprintf(result->error, sizeof(result->error), "method '%s' argument count mismatch", program->strings[name_index]); goto vm_raise; }
                 for (size_t ai = 0; ai < argc; ++ai) {
                     int ti = fn->parameter_type_strings[ai + 1];
-                    if (ti >= 0 && ((size_t)ti >= program->string_count || !vm_value_matches_type(&stack[base + ai + 1], program->strings[ti]))) {
+                    if (ti >= 0 && ((size_t)ti >= program->string_count || !vm_value_matches_collection_type(&stack[base + ai + 1], program->strings[ti], arrays, array_count, maps, map_count, 0))) {
                         snprintf(result->error, sizeof(result->error), "type error: parameter %zu of method '%s' requires %s.", ai + 1, program->strings[name_index], ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
                     }
+                }
+                for (size_t ai = 0; ai < argc; ++ai) {
+                    int ti = fn->parameter_type_strings[ai + 1];
+                    if (ti >= 0) vm_apply_collection_type(&stack[base + ai + 1], program->strings[ti], arrays, array_count, maps, map_count, 0);
                 }
                 if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); goto vm_raise; }
                 BalVmFrame *callee = &frames[frame_count + 1]; memset(callee, 0, sizeof(*callee));
@@ -823,9 +827,13 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 size_t arg_base = stack_count - argc;
                 for (size_t ai = 0; ai < argc; ++ai) {
                     int ti = fn->parameter_type_strings[ai];
-                    if (ti >= 0 && ((size_t)ti >= program->string_count || !vm_value_matches_type(&stack[arg_base + ai], program->strings[ti]))) {
+                    if (ti >= 0 && ((size_t)ti >= program->string_count || !vm_value_matches_collection_type(&stack[arg_base + ai], program->strings[ti], arrays, array_count, maps, map_count, 0))) {
                         snprintf(result->error, sizeof(result->error), "type error: parameter %zu of static method '%s' requires %s.", ai + 1, program->strings[name_index], ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
                     }
+                }
+                for (size_t ai = 0; ai < argc; ++ai) {
+                    int ti = fn->parameter_type_strings[ai];
+                    if (ti >= 0) vm_apply_collection_type(&stack[arg_base + ai], program->strings[ti], arrays, array_count, maps, map_count, 0);
                 }
                 if (frame_count + 1 >= BAL_BC_MAX_FRAMES) { snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded"); goto vm_raise; }
                 size_t base = stack_count - argc;
@@ -1132,11 +1140,15 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 for (size_t ai = 0; ai < fn->arity; ++ai) {
                     int type_index = fn->parameter_type_strings[ai];
                     if (type_index >= 0 && ((size_t)type_index >= program->string_count ||
-                        !vm_value_matches_type(&stack[base + ai], program->strings[type_index]))) {
+                        !vm_value_matches_collection_type(&stack[base + ai], program->strings[type_index], arrays, array_count, maps, map_count, 0))) {
                         snprintf(result->error, sizeof(result->error), "type error: parameter %zu of function requires %s.", ai + 1,
                                  type_index >= 0 && (size_t)type_index < program->string_count ? program->strings[type_index] : "valid type");
                         goto vm_raise;
                     }
+                }
+                for (size_t ai = 0; ai < fn->arity; ++ai) {
+                    int type_index = fn->parameter_type_strings[ai];
+                    if (type_index >= 0) vm_apply_collection_type(&stack[base + ai], program->strings[type_index], arrays, array_count, maps, map_count, 0);
                 }
                 BalVmFrame *callee = &frames[frame_count + 1];
                 memset(callee, 0, sizeof(*callee));
@@ -1159,9 +1171,10 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                         snprintf(result->error, sizeof(result->error), "type error: function is declared to return %s but did not return a value.",
                                  (size_t)ti < program->string_count ? program->strings[ti] : "a valid type"); goto vm_raise;
                     }
-                    if (ti >= 0 && ((size_t)ti >= program->string_count || !vm_value_matches_type(&stack[stack_count - 1], program->strings[ti]))) {
+                    if (ti >= 0 && ((size_t)ti >= program->string_count || !vm_value_matches_collection_type(&stack[stack_count - 1], program->strings[ti], arrays, array_count, maps, map_count, 0))) {
                         snprintf(result->error, sizeof(result->error), "type error: function return requires %s.", ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
                     }
+                    if (ti >= 0) vm_apply_collection_type(&stack[stack_count - 1], program->strings[ti], arrays, array_count, maps, map_count, 0);
                 }
                 BalVmValue returned = stack[--stack_count];
                 if (frame_count == 0) {
