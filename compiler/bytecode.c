@@ -7,10 +7,11 @@
 typedef struct {
     BalVmValue items[BAL_BC_MAX_ARRAY_ITEMS];
     size_t count;
+    char element_type[100];
 } BalVmArray;
 
 typedef struct { char key[BAL_BC_MAX_STRING]; BalVmValue value; } BalVmMapEntry;
-typedef struct { BalVmMapEntry items[BAL_BC_MAX_MAP_ITEMS]; size_t count; } BalVmMap;
+typedef struct { BalVmMapEntry items[BAL_BC_MAX_MAP_ITEMS]; size_t count; char key_type[100]; char value_type[100]; } BalVmMap;
 typedef struct { BalVmMapEntry properties[BAL_BC_MAX_OBJECT_PROPERTIES]; size_t count; int class_id; int is_class_storage; } BalVmObject;
 
 typedef struct {
@@ -468,6 +469,26 @@ static int field_access_denied(const BalBytecode *program, int class_id, const c
     return 0;
 }
 
+static int vm_collection_annotation(const char *expected, const char *kind,
+                                    char *first, size_t first_size,
+                                    char *second, size_t second_size) {
+    size_t prefix = strlen(kind);
+    if (strncmp(expected, kind, prefix) != 0 || expected[prefix] != '<') return 0;
+    const char *comma = strchr(expected + prefix + 1, ',');
+    const char *end = strrchr(expected, '>');
+    if (!end || end[1] != 0) return 0;
+    const char *first_end = comma ? comma : end;
+    size_t n = (size_t)(first_end - (expected + prefix + 1));
+    if (!n || n >= first_size) return 0;
+    memcpy(first, expected + prefix + 1, n); first[n] = 0;
+    if (comma) {
+        n = (size_t)(end - comma - 1);
+        if (!n || n >= second_size) return 0;
+        memcpy(second, comma + 1, n); second[n] = 0;
+    }
+    return comma ? 2 : 1;
+}
+
 static int vm_value_matches_type(const BalVmValue *value, const char *expected) {
     if (!value || !expected || !expected[0]) return 1;
     int matches = (strcmp(expected, "number") == 0 && value->type == BAL_VM_NUMBER) ||
@@ -564,6 +585,22 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 const char *expected = program->strings[in.operand];
                 BalVmValue *value = &stack[stack_count - 1];
                 int matches = vm_value_matches_type(value, expected);
+                char first_type[100] = {0}, second_type[100] = {0};
+                int collection_kind = vm_collection_annotation(expected, "array", first_type, sizeof(first_type), second_type, sizeof(second_type));
+                if (collection_kind && value->type == BAL_VM_ARRAY && value->array_id >= 0 && (size_t)value->array_id < array_count) {
+                    BalVmArray *array = &arrays[value->array_id];
+                    matches = 1;
+                    for (size_t i = 0; i < array->count; ++i) if (!vm_value_matches_type(&array->items[i], first_type)) { matches = 0; break; }
+                    if (matches) snprintf(array->element_type, sizeof(array->element_type), "%s", first_type);
+                } else {
+                    collection_kind = vm_collection_annotation(expected, "map", first_type, sizeof(first_type), second_type, sizeof(second_type));
+                    if (collection_kind == 2 && value->type == BAL_VM_MAP && value->map_id >= 0 && (size_t)value->map_id < map_count) {
+                        BalVmMap *map = &maps[value->map_id];
+                        matches = strcmp(first_type, "string") == 0;
+                        for (size_t i = 0; matches && i < map->count; ++i) if (!vm_value_matches_type(&map->items[i].value, second_type)) matches = 0;
+                        if (matches) { snprintf(map->key_type, sizeof(map->key_type), "%s", first_type); snprintf(map->value_type, sizeof(map->value_type), "%s", second_type); }
+                    }
+                }
                 if (!matches) {
                     const char *received = value->type == BAL_VM_NUMBER ? "number" :
                         value->type == BAL_VM_STRING ? "string" : value->type == BAL_VM_ARRAY ? "array" :
@@ -776,6 +813,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     snprintf(result->error, sizeof(result->error), "%s", "set() expects a map, string key, and value"); goto vm_raise;
                 }
                 BalVmMap *map = &maps[map_value.map_id]; size_t i;
+                if (map->key_type[0] && !vm_value_matches_type(&key, map->key_type)) { snprintf(result->error, sizeof(result->error), "typed map requires %s keys", map->key_type); goto vm_raise; }
+                if (map->value_type[0] && !vm_value_matches_type(&value, map->value_type)) { snprintf(result->error, sizeof(result->error), "typed map requires %s values", map->value_type); goto vm_raise; }
                 for (i = 0; i < map->count; ++i) if (strcmp(map->items[i].key, key.string) == 0) break;
                 if (i == map->count) {
                     if (map->count >= BAL_BC_MAX_MAP_ITEMS) { snprintf(result->error, sizeof(result->error), "%s", "map entry limit exceeded"); goto vm_raise; }
@@ -819,6 +858,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 BalVmArray *array = &arrays[array_value.array_id];
                 double answer = 0;
                 if (in.opcode == BAL_BC_ARRAY_APPEND) {
+                    if (array->element_type[0] && !vm_value_matches_type(&value, array->element_type)) { snprintf(result->error, sizeof(result->error), "typed array requires %s elements", array->element_type); goto vm_raise; }
                     if (array->count >= BAL_BC_MAX_ARRAY_ITEMS) {
                         snprintf(result->error, sizeof(result->error), "%s", "array item limit exceeded");
                         goto vm_raise;
@@ -888,7 +928,9 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                     snprintf(result->error, sizeof(result->error), "%s", "array assignment index is out of range or invalid");
                     goto vm_raise;
                 }
-                arrays[array_value.array_id].items[(size_t)index.number] = value;
+                BalVmArray *array = &arrays[array_value.array_id];
+                if (array->element_type[0] && !vm_value_matches_type(&value, array->element_type)) { snprintf(result->error, sizeof(result->error), "typed array requires %s elements", array->element_type); goto vm_raise; }
+                array->items[(size_t)index.number] = value;
                 break;
             }
             case BAL_BC_NEGATE:

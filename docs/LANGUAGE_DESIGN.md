@@ -79,12 +79,11 @@ built-in type names are `number`, `string`, `array`, `map`, `object`, `enum`, an
 `function`; a declared enum name checks that specific enum. Initializers and
 subsequent assignments are validated. Built-in and enum annotations are checked
 by both the AST runtime and bytecode VM, including local variables inside functions.
-Class-specific object annotations are still handled by the AST runtime fallback.
-Function and method parameters may use the same annotations, and a function may
-annotate its return type after `)`. Calls validate argument values before the
-body runs; returned values are checked before the call completes. Typed function
-signatures deliberately use AST fallback, including methods nested in classes,
-until the bytecode VM has equivalent runtime enforcement.
+Class-specific object annotations on local variables are still handled by the AST
+runtime fallback. Function and method parameters may use the same annotations,
+and a function may annotate its return type after `)`. Calls validate argument
+values before the body runs; returned values are checked before the call completes.
+Typed function signatures are enforced directly by the bytecode VM.
 
 The bytecode compiler and VM also support first-assignment variable creation
 and `repeat` loops. Bytecode repeat counts are checked at runtime for whole
@@ -245,3 +244,13 @@ The bytecode VM validates annotated arguments when functions and methods are cal
 ## Typed class fields
 
 Instance and static class fields support the same runtime type annotations as typed variables. The bytecode VM checks a field's initial value during construction and every later property write. Inherited field metadata is resolved through the runtime class hierarchy, so assignments to inherited typed fields are checked as well. Supported field types include built-in value types and specific enum names.
+
+## Typed arrays and maps
+
+The bytecode VM supports `array<T>` and `map<string, T>` annotations on local
+variables. Array declarations validate every initial element, and the VM enforces
+the element type on indexed replacement and `add`/`append` operations. Map
+declarations validate existing values, and `set()` validates every inserted or
+replaced value. BAL maps use string keys, so `string` is the supported map key
+type. Type metadata belongs to the collection storage, preserving checks through
+shared references and aliases. The regression suite is `tests/test_typed_arrays_maps.sh`.

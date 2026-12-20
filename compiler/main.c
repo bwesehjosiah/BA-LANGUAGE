@@ -790,9 +790,12 @@ void run_file(const char *filename) {
         BalVmResult vm_result = {0};
         if (bal_vm_execute(&bytecode, &vm_result)) {
             bal_file_exit_status = 0;
-        } else if (vm_result.output_count == 0) {
-            /* The VM has bounded temporary pools. If it fails before producing
-               observable output, retry with the AST runtime, which owns GC. */
+        } else if (vm_result.output_count == 0 &&
+                   strncmp(vm_result.error, "type error:", 11) != 0 &&
+                   strncmp(vm_result.error, "typed array", 11) != 0 &&
+                   strncmp(vm_result.error, "typed map", 9) != 0) {
+            /* Retry bounded-pool failures before observable output, but never
+               replay a deterministic type violation in the AST runtime. */
             bal_file_exit_status = bal_execute_ast_session(ast) ? 0 : 1;
         } else {
             fprintf(stderr, "BAL VM Runtime Error: %s\n",

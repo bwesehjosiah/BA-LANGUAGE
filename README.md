@@ -71,8 +71,10 @@ let heading: Direction = Direction.NORTH
 Built-in annotation names are `number`, `string`, `array`, `map`, `object`,
 `enum`, and `function`. A declared enum name (such as `Direction`) checks the
 specific enum type. Initial values and later assignments are checked in both
-the AST runtime and bytecode VM for built-in types and enum types. Typed class-specific object
-annotations and typed function signatures still use the AST runtime fallback.
+the AST runtime and bytecode VM for supported types. The bytecode VM also checks
+typed function parameters and returns, typed class fields, and collection element
+or value types. Class-specific object annotations on local variables still use the
+AST runtime fallback.
 Functions and methods can also annotate parameters and return values:
 
 ```bal
@@ -144,9 +146,14 @@ Functions support parameters, return values, nested calls and local variable res
 ### Arrays and maps
 
 ~~~bal
-let scores = [10, 20, 30]
+let scores: array<number> = [10, 20, 30]
 scores[1] = 25
-push(scores, 40)
+scores.add(40)
+
+let names: array<string> = ["Josiah", "Andy"]
+
+let scores_by_name: map<string, number> = map()
+set(scores_by_name, "Josiah", 95)
 show(pop(scores))
 show(length(scores))
 
@@ -157,7 +164,11 @@ show(get(user, "name"))
 show(keys(user))
 ~~~
 
-Map keys are strings. Current implementation safeguards include up to 256 map entries.
+Typed arrays validate every initial element, indexed replacement, and appended value.
+Typed maps validate their initial entries and every value inserted with `set()`;
+map keys remain strings, so the supported key annotation is `string`. Collection
+type metadata is attached to the shared collection, so aliases keep the same checks.
+Current implementation safeguards include up to 256 map entries.
 
 ### Standard library
 

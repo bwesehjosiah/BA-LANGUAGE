@@ -13,6 +13,35 @@ static BalAstNode *node(BalNodeKind k,BalToken tok){BalAstNode*n=calloc(1,sizeof
 static void append(BalAstNode*p,BalAstNode*c){if(!p||!c)return;if(!p->child)p->child=c;else{BalAstNode*x=p->child;while(x->next)x=x->next;x->next=c;}}
 void bal_ast_free(BalAstNode*n){while(n){BalAstNode*x=n->next;bal_ast_free(n->child);free(n);n=x;}}
 static void separators(Parser*p){while(take(p,BAL_T_NEWLINE));}
+static int parse_type_annotation(Parser *p, char *out, size_t capacity) {
+    if (is(p, BAL_T_FUNCTION)) {
+        if (capacity < 9) return 0;
+        memcpy(out, "function", 9); p->pos++;
+        return 1;
+    }
+    if (!is(p, BAL_T_IDENTIFIER) || !cur(p)->length) return 0;
+    size_t used = cur(p)->length;
+    if (used >= capacity) return 0;
+    memcpy(out, cur(p)->start, used); p->pos++;
+    if (take(p, BAL_T_LESS)) {
+        if (used + 2 >= capacity || !is(p, BAL_T_IDENTIFIER)) return 0;
+        out[used++] = '<';
+        size_t n = cur(p)->length;
+        if (used + n + 2 >= capacity) return 0;
+        memcpy(out + used, cur(p)->start, n); used += n; p->pos++;
+        if (take(p, BAL_T_COMMA)) {
+            out[used++] = ',';
+            if (!is(p, BAL_T_IDENTIFIER)) return 0;
+            n = cur(p)->length;
+            if (used + n + 2 >= capacity) return 0;
+            memcpy(out + used, cur(p)->start, n); used += n; p->pos++;
+        }
+        if (!take(p, BAL_T_GREATER)) return 0;
+        out[used++] = '>';
+    }
+    out[used] = 0;
+    return 1;
+}
 static BalAstNode *parse_expr(Parser*p);
 static BalAstNode *parse_block(Parser*p);
 static BalAstNode *parse_primary(Parser*p){
@@ -82,7 +111,7 @@ static BalAstNode *parse_statement(Parser*p){
   if(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION){fail(p,"public/private/protected can only modify a field or function");bal_ast_free(member);return NULL;}
   member->visibility=visibility;return member;
  }
- if(take(p,BAL_T_LET)){n=node(BAL_N_LET,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected variable name after let");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(take(p,BAL_T_COLON)){if(!is(p,BAL_T_IDENTIFIER)&&!is(p,BAL_T_FUNCTION)){fail(p,"expected type name after colon");goto bad;}if(cur(p)->length==0||cur(p)->length>=sizeof(n->declared_type)){fail(p,"type name is too long");goto bad;}memcpy(n->declared_type,cur(p)->start,cur(p)->length);n->declared_type[cur(p)->length]=0;p->pos++;}if(!take(p,BAL_T_ASSIGN)){fail(p,"expected '=' in variable declaration");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
+ if(take(p,BAL_T_LET)){n=node(BAL_N_LET,tok);if(!is(p,BAL_T_IDENTIFIER)){fail(p,"expected variable name after let");goto bad;}append(n,node(BAL_N_IDENTIFIER,*cur(p)));p->pos++;if(take(p,BAL_T_COLON)){if(!parse_type_annotation(p,n->declared_type,sizeof(n->declared_type))){fail(p,"expected valid type annotation after colon");goto bad;}}if(!take(p,BAL_T_ASSIGN)){fail(p,"expected '=' in variable declaration");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_SHOW)){n=node(BAL_N_SHOW,tok);if(!take(p,BAL_T_LEFT_PAREN)){fail(p,"expected '(' after show");goto bad;}a=parse_expr(p);if(!a)goto bad;append(n,a);a=NULL;if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after show expression");goto bad;}return n;}
  if(take(p,BAL_T_RETURN)){n=node(BAL_N_RETURN,tok);a=parse_expr(p);if(!a)goto bad;append(n,a);return n;}
  if(take(p,BAL_T_IMPORT)){n=node(BAL_N_IMPORT,tok);if(!is(p,BAL_T_STRING)){fail(p,"expected a quoted module path after import");goto bad;}append(n,node(BAL_N_STRING,*cur(p)));p->pos++;return n;}
