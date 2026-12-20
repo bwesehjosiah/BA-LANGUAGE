@@ -1,6 +1,6 @@
 # BAL Bytecode Virtual Machine — Design Draft
 
-**Status:** restricted numeric, bounded-string and bounded-array prototype with verified function calls; not yet the default execution engine.
+**Status:** restricted numeric, bounded-string, bounded-array and bounded-map prototype with verified function calls; not yet the default execution engine.
 
 ## Goals
 
@@ -18,15 +18,15 @@ The VM uses bounded operand-stack storage, bounded call frames, bounded locals a
 
 ## AST-to-bytecode compiler
 
-The restricted compiler supports numeric, string and array literals, array indexing, indexed assignment and the `length(array)` built-in, local variables, assignments, `show`, numeric expressions, string concatenation, comparisons, `if`/`else`, `while`, positional functions, nested calls, recursion and `return`. Function declarations are collected before code generation, allowing forward calls and recursion. Each function has independent metadata for its code range, arity and local count.
+The restricted compiler supports numeric, string and array literals, array indexing, indexed assignment and the `length(array)` and map built-ins `map()`, `set()`, `get()`, `has_key()` and `keys()`, local variables, assignments, `show`, numeric expressions, string concatenation, comparisons, `if`/`else`, `while`, positional functions, nested calls, recursion and `return`. Function declarations are collected before code generation, allowing forward calls and recursion. Each function has independent metadata for its code range, arity and local count.
 
 Examples covered by tests include a square function, a two-argument function and recursive factorial. Unknown functions and wrong argument counts are rejected at compile time. Functions that fall through return numeric zero. `show` inside a bytecode function is not supported yet. The VM returns the last main-program `show` result; it does not reproduce BAL console output or formatting.
 
-Locals are assigned bounded slots. The compiler currently uses a flat local table: lexical shadowing and block-local lifetime are not implemented. Unsupported AST nodes and unsupported value operations are rejected. String literals are decoded into VM-owned fixed-capacity storage (255 payload bytes per string); concatenation is bounded and does not allocate heap memory. Arrays use VM-owned fixed-capacity pools (64 arrays, 64 elements per array), with handles stored in values; nested arrays and indexed mutation are supported. Array indices must be non-negative integral numbers within bounds. `length(array)` returns the number of elements and rejects non-array values. Function parameters, locals and return values preserve their value type. This is not a complete BAL runtime.
+Locals are assigned bounded slots. The compiler currently uses a flat local table: lexical shadowing and block-local lifetime are not implemented. Unsupported AST nodes and unsupported value operations are rejected. String literals are decoded into VM-owned fixed-capacity storage (255 payload bytes per string); concatenation is bounded and does not allocate heap memory. Arrays use VM-owned fixed-capacity pools (64 arrays, 64 elements per array), with handles stored in values; nested arrays and indexed mutation are supported. Maps use 32 VM-owned handles with up to 64 entries each; keys are bounded strings and values may contain numbers, strings, arrays or maps. `keys(map)` returns a bounded array of key strings. Map mutation is shared by copied handles. Array indices must be non-negative integral numbers within bounds. `length(array)` returns the number of elements and rejects non-array values. Function parameters, locals and return values preserve their value type. This is not a complete BAL runtime.
 
 ## Not implemented
 
-Maps, objects, classes, modules, exceptions, closures, upvalues, garbage-collected values, built-ins and full standard-library integration are not supported. The bytecode VM is not connected to the normal CLI execution path.
+Objects, classes, modules, exceptions, closures, upvalues, garbage-collected values, most built-ins and full standard-library integration are not supported. The bytecode VM is not connected to the normal CLI execution path.
 
 ## Safety requirements
 

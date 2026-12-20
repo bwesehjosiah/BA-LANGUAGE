@@ -125,6 +125,22 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         if (!callee || callee->kind != BAL_N_IDENTIFIER || !args ||
             args->kind != BAL_N_ARGUMENTS || args->next)
             return compile_error(error, "unsupported or malformed function call");
+        const char *builtin = callee->token.start;
+        size_t builtin_len = callee->token.length;
+        size_t argc = 0; for (const BalAstNode *a = args->child; a; a = a->next) argc++;
+        BalOpcode map_opcode; int is_map_builtin = 1; size_t expected = 0;
+        if (builtin_len == 3 && memcmp(builtin, "map", 3) == 0) { map_opcode = BAL_BC_MAP_NEW; expected = 0; }
+        else if (builtin_len == 3 && memcmp(builtin, "set", 3) == 0) { map_opcode = BAL_BC_MAP_SET; expected = 3; }
+        else if (builtin_len == 3 && memcmp(builtin, "get", 3) == 0) { map_opcode = BAL_BC_MAP_GET; expected = 2; }
+        else if (builtin_len == 7 && memcmp(builtin, "has_key", 7) == 0) { map_opcode = BAL_BC_MAP_HAS_KEY; expected = 2; }
+        else if (builtin_len == 4 && memcmp(builtin, "keys", 4) == 0) { map_opcode = BAL_BC_MAP_KEYS; expected = 1; }
+        else is_map_builtin = 0;
+        if (is_map_builtin) {
+            if (argc != expected) return compile_error(error, "map built-in received the wrong number of arguments");
+            for (const BalAstNode *a = args->child; a; a = a->next)
+                if (!emit_expression(a, program, locals, error)) return 0;
+            return bal_bytecode_emit(program, map_opcode, 0) || compile_error(error, "bytecode instruction limit exceeded");
+        }
         if (callee->token.length == 6 && memcmp(callee->token.start, "length", 6) == 0) {
             const BalAstNode *argument = args->child;
             if (!argument || argument->next)
@@ -239,6 +255,11 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if(!value||value->next) return compile_error(error,"malformed variable assignment");
             if(!emit_expression(value,program,locals,error)||!bal_bytecode_emit(program,BAL_BC_STORE_LOCAL,slot))
                 return error&&error->message[0]?0:compile_error(error,"bytecode instruction limit exceeded");
+        } else if (statement->kind == BAL_N_EXPRESSION) {
+            if (!statement->child || statement->child->next ||
+                !emit_expression(statement->child, program, locals, error) ||
+                !bal_bytecode_emit(program, BAL_BC_POP, 0))
+                return error && error->message[0] ? 0 : compile_error(error, "bytecode instruction limit exceeded");
         } else if(statement->kind==BAL_N_RETURN) {
             const BalAstNode *value=statement->child;
             if (!locals->base) {

@@ -9,6 +9,9 @@ typedef struct {
     size_t count;
 } BalVmArray;
 
+typedef struct { char key[BAL_BC_MAX_STRING]; BalVmValue value; } BalVmMapEntry;
+typedef struct { BalVmMapEntry items[BAL_BC_MAX_MAP_ITEMS]; size_t count; } BalVmMap;
+
 typedef struct {
     size_t return_ip;
     size_t stack_base;
@@ -35,7 +38,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_ARRAY_LENGTH) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_POP) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -75,6 +78,12 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_ARRAY_GET: return "ARRAY_GET";
         case BAL_BC_ARRAY_SET: return "ARRAY_SET";
         case BAL_BC_ARRAY_LENGTH: return "ARRAY_LENGTH";
+        case BAL_BC_MAP_NEW: return "MAP_NEW";
+        case BAL_BC_MAP_SET: return "MAP_SET";
+        case BAL_BC_MAP_GET: return "MAP_GET";
+        case BAL_BC_MAP_HAS_KEY: return "MAP_HAS_KEY";
+        case BAL_BC_MAP_KEYS: return "MAP_KEYS";
+        case BAL_BC_POP: return "POP";
         default: return "UNKNOWN";
     }
 }
@@ -100,7 +109,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_ARRAY_LENGTH)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_POP)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -137,7 +146,23 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
                 next -= 3;
                 break;
             case BAL_BC_ARRAY_LENGTH:
+            case BAL_BC_MAP_KEYS:
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
+                break;
+            case BAL_BC_POP:
+                if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
+                next--;
+                break;
+            case BAL_BC_MAP_NEW:
+                next++;
+                break;
+            case BAL_BC_MAP_SET:
+                if (depth[ip] < 3) return set_error(error, error_size, "operand stack underflow");
+                next -= 2;
+                break;
+            case BAL_BC_MAP_GET: case BAL_BC_MAP_HAS_KEY:
+                if (depth[ip] < 2) return set_error(error, error_size, "operand stack underflow");
+                next--;
                 break;
             case BAL_BC_NEGATE:
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
@@ -239,7 +264,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     BalVmValue stack[BAL_BC_MAX_STACK];
     BalVmFrame frames[BAL_BC_MAX_FRAMES];
     BalVmArray arrays[BAL_BC_MAX_ARRAYS];
-    size_t array_count = 0;
+    BalVmMap maps[BAL_BC_MAX_MAPS];
+    size_t array_count = 0, map_count = 0;
     size_t stack_count = 0, steps = 0, ip = 0, frame_count = 0;
     size_t main_locals = program ? program->local_count : 0;
 
@@ -253,6 +279,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
     if (!bal_bytecode_verify(program, result->error, sizeof(result->error))) return 0;
     memset(frames, 0, sizeof(frames));
     memset(arrays, 0, sizeof(arrays));
+    memset(maps, 0, sizeof(maps));
     frames[0].function_index = (size_t)-1;
 
     for (;;) {
@@ -293,6 +320,54 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 stack[stack_count].type = BAL_VM_ARRAY;
                 stack[stack_count].array_id = (int)array_count++;
                 stack_count++;
+                break;
+            }
+            case BAL_BC_POP:
+                stack_count--;
+                break;
+            case BAL_BC_MAP_NEW:
+                if (map_count >= BAL_BC_MAX_MAPS) { snprintf(result->error, sizeof(result->error), "%s", "map storage limit exceeded"); return 0; }
+                memset(&maps[map_count], 0, sizeof(maps[map_count]));
+                stack[stack_count].type = BAL_VM_MAP; stack[stack_count].map_id = (int)map_count++;
+                stack_count++;
+                break;
+            case BAL_BC_MAP_SET: {
+                BalVmValue value = stack[--stack_count];
+                BalVmValue key = stack[--stack_count];
+                BalVmValue map_value = stack[--stack_count];
+                if (map_value.type != BAL_VM_MAP || map_value.map_id < 0 || (size_t)map_value.map_id >= map_count || key.type != BAL_VM_STRING) {
+                    snprintf(result->error, sizeof(result->error), "%s", "set() expects a map, string key, and value"); return 0;
+                }
+                BalVmMap *map = &maps[map_value.map_id]; size_t i;
+                for (i = 0; i < map->count; ++i) if (strcmp(map->items[i].key, key.string) == 0) break;
+                if (i == map->count) {
+                    if (map->count >= BAL_BC_MAX_MAP_ITEMS) { snprintf(result->error, sizeof(result->error), "%s", "map entry limit exceeded"); return 0; }
+                    snprintf(map->items[i].key, sizeof(map->items[i].key), "%s", key.string); map->count++;
+                }
+                map->items[i].value = value;
+                stack[stack_count].type = BAL_VM_NUMBER; stack[stack_count].number = 1.0; stack_count++;
+                break;
+            }
+            case BAL_BC_MAP_GET: case BAL_BC_MAP_HAS_KEY: {
+                BalVmValue key = stack[--stack_count]; BalVmValue map_value = stack[--stack_count];
+                if (map_value.type != BAL_VM_MAP || map_value.map_id < 0 || (size_t)map_value.map_id >= map_count || key.type != BAL_VM_STRING) {
+                    snprintf(result->error, sizeof(result->error), "%s", "map lookup expects a map and string key"); return 0;
+                }
+                BalVmMap *map = &maps[map_value.map_id]; size_t i;
+                for (i = 0; i < map->count; ++i) if (strcmp(map->items[i].key, key.string) == 0) break;
+                if (in.opcode == BAL_BC_MAP_HAS_KEY) { stack[stack_count].type = BAL_VM_NUMBER; stack[stack_count].number = (double)(i < map->count); }
+                else if (i == map->count) { snprintf(result->error, sizeof(result->error), "get() key '%s' does not exist", key.string); return 0; }
+                else stack[stack_count] = map->items[i].value;
+                stack_count++;
+                break;
+            }
+            case BAL_BC_MAP_KEYS: {
+                BalVmValue map_value = stack[stack_count - 1];
+                if (map_value.type != BAL_VM_MAP || map_value.map_id < 0 || (size_t)map_value.map_id >= map_count) { snprintf(result->error, sizeof(result->error), "%s", "keys() expects a valid map"); return 0; }
+                if (array_count >= BAL_BC_MAX_ARRAYS || maps[map_value.map_id].count > BAL_BC_MAX_ARRAY_ITEMS) { snprintf(result->error, sizeof(result->error), "%s", "keys() array storage limit exceeded"); return 0; }
+                BalVmArray *array = &arrays[array_count]; array->count = maps[map_value.map_id].count;
+                for (size_t i = 0; i < array->count; ++i) { array->items[i].type = BAL_VM_STRING; snprintf(array->items[i].string, sizeof(array->items[i].string), "%s", maps[map_value.map_id].items[i].key); }
+                stack[stack_count - 1].type = BAL_VM_ARRAY; stack[stack_count - 1].array_id = (int)array_count++;
                 break;
             }
             case BAL_BC_ARRAY_GET: {
@@ -375,6 +450,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 if (lhs->type != rhs.type) { if (in.opcode != BAL_BC_EQUAL && in.opcode != BAL_BC_NOT_EQUAL) { snprintf(result->error, sizeof(result->error), "%s", "ordering comparison requires numbers"); return 0; } cmp = 1; }
                 else if (lhs->type == BAL_VM_STRING) cmp = strcmp(lhs->string, rhs.string);
                 else if (lhs->type == BAL_VM_ARRAY) cmp = (lhs->array_id > rhs.array_id) - (lhs->array_id < rhs.array_id);
+                else if (lhs->type == BAL_VM_MAP) cmp = (lhs->map_id > rhs.map_id) - (lhs->map_id < rhs.map_id);
                 else cmp = (lhs->number > rhs.number) - (lhs->number < rhs.number);
                 int answer = in.opcode == BAL_BC_EQUAL ? cmp == 0 : in.opcode == BAL_BC_NOT_EQUAL ? cmp != 0 : in.opcode == BAL_BC_LESS ? cmp < 0 : in.opcode == BAL_BC_LESS_EQUAL ? cmp <= 0 : in.opcode == BAL_BC_GREATER ? cmp > 0 : cmp >= 0;
                 lhs->type = BAL_VM_NUMBER; lhs->number = (double)answer; }

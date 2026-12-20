@@ -161,6 +161,13 @@ int main(void) {
     if (!run_program("let values = [[1, 2], [3, 4, 5]]\nshow(length(values[1]))\n", 3.0)) return 1;
     if (!run_program("let values = []\nshow(length(values))\n", 0.0)) return 1;
     if (!rejects_string_arithmetic("show(length(\"not an array\"))\n", "length() requires a valid array")) return 1;
+    if (!run_program("let user = map()\nset(user, \"age\", 21)\nshow(get(user, \"age\"))\n", 21.0)) return 1;
+    if (!run_program("let user = map()\nset(user, \"age\", 20)\nset(user, \"age\", 21)\nshow(get(user, \"age\"))\n", 21.0)) return 1;
+    if (!run_program("let user = map()\nset(user, \"name\", \"Josiah\")\nshow(has_key(user, \"name\"))\n", 1.0)) return 1;
+    if (!run_program("let user = map()\nshow(has_key(user, \"missing\"))\n", 0.0)) return 1;
+    if (!run_program("let user = map()\nset(user, \"a\", 1)\nset(user, \"b\", 2)\nshow(length(keys(user)))\n", 2.0)) return 1;
+    if (!run_string_program("let user = map()\nset(user, \"name\", \"Josiah\")\nshow(get(user, \"name\"))\n", "Josiah")) return 1;
+    if (!run_program("let outer = map()\nlet inner = map()\nset(inner, \"score\", 99)\nset(outer, \"profile\", inner)\nshow(get(get(outer, \"profile\"), \"score\"))\n", 99.0)) return 1;
     puts("BAL AST-to-bytecode compiler and local variable tests passed.");
     return 0;
 }
