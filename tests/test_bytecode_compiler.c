@@ -156,6 +156,7 @@ int main(void) {
     if (!run_program("function combine(a, b) {\n return a * 10 + b\n}\nshow(combine(4, 2))\n", 42.0)) return 1;
     if (!run_program("function fact(n) {\n if n <= 1 {\n  return 1\n }\n return n * fact(n - 1)\n}\nshow(fact(5))\n", 120.0)) return 1;
     if (!rejects_program("function one(x) { return x }\nshow(one())\n")) { puts("reject wrong function arity failed"); return 1; }
+    if (!rejects_program("function outer() {\n function inner() { return 1 }\n return 2\n}\nshow(outer())\n")) { puts("nested function declaration was not rejected clearly"); return 1; }
     if (!rejects_program("show(missing(2))\n")) { puts("reject unknown function failed"); return 1; }
     if (!run_string_program("show(\"BA\" + \" LANGUAGE\")\n", "BA LANGUAGE")) return 1;
     if (!run_string_program("let greeting = \"hello\"\nshow(greeting + \" world\")\n", "hello world")) return 1;

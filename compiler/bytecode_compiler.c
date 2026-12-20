@@ -541,8 +541,11 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if(!emit_statements(body->child,program,locals,error)) return 0;
             if(!bal_bytecode_emit(program,BAL_BC_JUMP,(int)loop_start)) return compile_error(error,"bytecode instruction limit exceeded");
             program->instructions[exit_jump].operand=(int)program->instruction_count;
-        } else if (statement->kind == BAL_N_FUNCTION || statement->kind == BAL_N_CLASS ||
-                   statement->kind == BAL_N_INTERFACE) {
+        } else if (statement->kind == BAL_N_FUNCTION) {
+            if (!locals->base)
+                return compile_error(error, "nested functions and closures are not supported by the bytecode compiler yet");
+            continue;
+        } else if (statement->kind == BAL_N_CLASS || statement->kind == BAL_N_INTERFACE) {
             continue;
         } else return compile_error(error,"unsupported statement in bytecode program");
     }
