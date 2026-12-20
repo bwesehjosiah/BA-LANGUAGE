@@ -62,6 +62,25 @@ static int parse_type_annotation(Parser *p, char *out, size_t capacity) {
     normalize_generic_type(p, out, capacity);
     return 1;
 }
+static int looks_like_generic_call(Parser *p) {
+    if (!is(p, BAL_T_LESS)) return 0;
+    unsigned depth = 0;
+    for (size_t i = p->pos; i < p->t->count; ++i) {
+        BalTokenType type = p->t->items[i].type;
+        if (type == BAL_T_LESS) depth++;
+        else if (type == BAL_T_GREATER) {
+            if (!depth || --depth == 0)
+                return i + 1 < p->t->count && p->t->items[i + 1].type == BAL_T_LEFT_PAREN;
+        } else if (type == BAL_T_EOF || type == BAL_T_NEWLINE) return 0;
+    }
+    return 0;
+}
+static int looks_like_generic_call_after_identifier(Parser *p) {
+    if (!is(p, BAL_T_IDENTIFIER) || p->pos + 1 >= p->t->count) return 0;
+    Parser look = *p;
+    look.pos++;
+    return looks_like_generic_call(&look);
+}
 static BalAstNode *parse_expr(Parser*p);
 static BalAstNode *parse_block(Parser*p);
 static BalAstNode *parse_primary(Parser*p){
@@ -78,10 +97,24 @@ static BalAstNode *parse_primary(Parser*p){
  }
  if(take(p,BAL_T_IDENTIFIER)){
   n=node(BAL_N_IDENTIFIER,tok);if(!n)return NULL;
+  char explicit_types[100] = {0}; size_t explicit_used = 0; size_t explicit_count = 0;
+  if (looks_like_generic_call(p)) {
+   take(p, BAL_T_LESS);
+   do {
+    char type[100] = {0}; size_t type_used = 0;
+    if (!parse_type_name(p, type, sizeof(type), &type_used) || explicit_count >= 8) { fail(p, "invalid explicit generic type argument"); bal_ast_free(n); return NULL; }
+    if (explicit_used && explicit_used + 1 >= sizeof(explicit_types)) { fail(p, "explicit generic type arguments are too long"); bal_ast_free(n); return NULL; }
+    if (explicit_used) explicit_types[explicit_used++] = ',';
+    if (explicit_used + type_used >= sizeof(explicit_types)) { fail(p, "explicit generic type arguments are too long"); bal_ast_free(n); return NULL; }
+    memcpy(explicit_types + explicit_used, type, type_used); explicit_used += type_used; explicit_count++;
+   } while (take(p, BAL_T_COMMA));
+   if (!take(p, BAL_T_GREATER)) { fail(p, "expected '>' after explicit generic type arguments"); bal_ast_free(n); return NULL; }
+   explicit_types[explicit_used] = 0;
+  }
   if(take(p,BAL_T_LEFT_PAREN)){BalAstNode*a=node(BAL_N_ARGUMENTS,tok);if(!a){bal_ast_free(n);return NULL;}separators(p);
    if(!is(p,BAL_T_RIGHT_PAREN)){do{BalAstNode*v=parse_expr(p);if(!v){bal_ast_free(n);bal_ast_free(a);return NULL;}append(a,v);separators(p);}while(take(p,BAL_T_COMMA));}
    if(!take(p,BAL_T_RIGHT_PAREN)){fail(p,"expected ')' after arguments");bal_ast_free(n);bal_ast_free(a);return NULL;}
-   BalAstNode*c=node(BAL_N_CALL,tok);if(!c){bal_ast_free(n);bal_ast_free(a);return NULL;}append(c,n);append(c,a);n=c;
+   BalAstNode*c=node(BAL_N_CALL,tok);if(!c){bal_ast_free(n);bal_ast_free(a);return NULL;} if (explicit_count) snprintf(c->declared_type, sizeof(c->declared_type), "%s", explicit_types); append(c,n);append(c,a);n=c;
   }
   for(;;){
    if(take(p,BAL_T_DOT)){
@@ -253,7 +286,9 @@ static BalAstNode *parse_statement(Parser*p){
    do {
     if (p->generic_count >= 8 || !is(p,BAL_T_IDENTIFIER) || cur(p)->length == 0 || cur(p)->length >= sizeof(p->generic_types[0])) { fail(p,"expected generic type parameter (maximum 8)"); goto bad; }
     for (size_t gi=0; gi<p->generic_count; ++gi) if (strlen(p->generic_types[gi])==cur(p)->length && strncmp(p->generic_types[gi],cur(p)->start,cur(p)->length)==0) { fail(p,"duplicate generic type parameter"); goto bad; }
-    memcpy(p->generic_types[p->generic_count],cur(p)->start,cur(p)->length); p->generic_types[p->generic_count][cur(p)->length]=0; p->generic_count++; p->pos++;
+    memcpy(p->generic_types[p->generic_count],cur(p)->start,cur(p)->length); p->generic_types[p->generic_count][cur(p)->length]=0;
+    memcpy(n->generic_parameters[p->generic_count], p->generic_types[p->generic_count], cur(p)->length + 1);
+    p->generic_count++; n->generic_parameter_count = p->generic_count; p->pos++;
    } while (take(p,BAL_T_COMMA));
    if (!take(p,BAL_T_GREATER)) { fail(p,"expected '>' after generic type parameters"); goto bad; }
   }
@@ -274,7 +309,7 @@ static BalAstNode *parse_statement(Parser*p){
   if(return_type[0])snprintf(a->declared_type,sizeof(a->declared_type),"%s",return_type);
   append(n,a); memcpy(p->generic_types,saved_generics,sizeof(saved_generics)); p->generic_count=saved_generic_count; return n;
  }
- if(is(p,BAL_T_IDENTIFIER)&&p->pos+1<p->t->count&&(p->t->items[p->pos+1].type==BAL_T_LEFT_PAREN||(p->pos+3<p->t->count&&p->t->items[p->pos+1].type==BAL_T_DOT&&p->t->items[p->pos+3].type==BAL_T_LEFT_PAREN))){
+ if(is(p,BAL_T_IDENTIFIER)&&(looks_like_generic_call_after_identifier(p)||(p->pos+1<p->t->count&&(p->t->items[p->pos+1].type==BAL_T_LEFT_PAREN||(p->pos+3<p->t->count&&p->t->items[p->pos+1].type==BAL_T_DOT&&p->t->items[p->pos+3].type==BAL_T_LEFT_PAREN))))){
   a=parse_expr(p);if(!a)goto bad;
   n=node(BAL_N_EXPRESSION,tok);if(!n)goto bad;append(n,a);return n;
  }

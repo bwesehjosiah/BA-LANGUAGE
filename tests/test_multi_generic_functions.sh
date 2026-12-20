@@ -22,6 +22,26 @@ class PairBox {
 let box = PairBox()
 show(box.select("x", 9))
 show(PairBox.static_select("static", 10))
+function map_value<K, V>(items: map<K, V>, key: K): V { return get(items, key) }
+function map_identity<K, V>(items: map<K, V>): map<K, V> { return items }
+let numbers = map()
+set(numbers, "answer", 42)
+show(map_value(numbers, "answer"))
+let texts = map()
+set(texts, "name", "BAL")
+let copied_texts = map_identity(texts)
+show(map_value(copied_texts, "name"))
+function explicit_empty<T>(): array<T> { return [] }
+function explicit_map<K, V>(): map<K, V> { return map() }
+function explicit_choose<T, U>(left: T, right: U): U { return right }
+let empty_numbers = explicit_empty<number>()
+empty_numbers.add(7)
+show(empty_numbers)
+let explicit_names = explicit_map<string, string>()
+set(explicit_names, "language", "BAL")
+show(explicit_names)
+show(explicit_choose<string, number>("answer", 42))
+show(3 < 4)
 BAL
 out="$("$TMP" "$SRC")"
 printf '%s\n' "$out" | grep -Fqx '[10]'
@@ -31,6 +51,11 @@ printf '%s\n' "$out" | grep -Fqx '[x, y]'
 printf '%s\n' "$out" | grep -qx 'last'
 printf '%s\n' "$out" | grep -qx '9'
 printf '%s\n' "$out" | grep -qx '10'
+printf '%s\n' "$out" | grep -qx '42'
+printf '%s\n' "$out" | grep -qx 'BAL'
+printf '%s\n' "$out" | grep -Fqx '[7]'
+printf '%s\n' "$out" | grep -Fqx '{language: BAL}'
+printf '%s\n' "$out" | grep -qx '1'
 cat > "$SRC" <<'BAL'
 function pair<T, U>(first: T, second: U): array<T> { return [second] }
 show(0)
@@ -58,3 +83,23 @@ show(too_many(1))
 BAL
 if "$TMP" "$SRC" >"$SRC.out" 2>&1; then echo 'more than eight generic parameters unexpectedly succeeded' >&2; exit 1; fi
 grep -q 'maximum 8' "$SRC.out"
+
+cat > "$SRC" <<'BAL'
+function map_value<K, V>(items: map<K, V>, key: K): V { return get(items, key) }
+let values = map()
+set(values, "answer", 42)
+show(0)
+map_value(values, "answer")
+set(values, "wrong", "text")
+BAL
+if "$TMP" "$SRC" >"$SRC.out" 2>&1; then echo 'generic map value mutation unexpectedly succeeded' >&2; exit 1; fi
+grep -q 'typed map requires number values' "$SRC.out"
+echo 'BAL generic map inference tests passed.'
+
+cat > "$SRC" <<'BAL'
+function explicit_identity<T>(value: T): T { return value }
+show(0)
+explicit_identity<number>("wrong")
+BAL
+if "$TMP" "$SRC" >"$SRC.out" 2>&1; then echo 'explicit generic type mismatch unexpectedly succeeded' >&2; exit 1; fi
+grep -q 'parameter 1 of function requires number' "$SRC.out"

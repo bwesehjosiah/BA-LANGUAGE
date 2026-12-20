@@ -1,6 +1,7 @@
 #include "bytecode_compiler.h"
 
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -589,6 +590,18 @@ static int emit_expression(const BalAstNode *node, BalBytecode *program,
         }
         if (argument_count != compiled_function_arities[function_index])
             return compile_error(error, "function argument count mismatch");
+        if (node->declared_type[0]) {
+            const BalAstNode *target_function = compiled_functions[function_index];
+            if (!target_function->generic_parameter_count || target_function->generic_parameter_count > 8 || function_index >= 64)
+                return compile_error(error, "explicit type arguments require a generic function");
+            size_t supplied = 1; for (const char *p = node->declared_type; *p; ++p) if (*p == ',') supplied++;
+            if (supplied != target_function->generic_parameter_count)
+                return compile_error(error, "explicit generic type argument count does not match function declaration");
+            int types_index = bal_bytecode_add_string(program, node->declared_type);
+            if (types_index < 0 || types_index > (INT_MAX >> 6)) return compile_error(error, "explicit generic type metadata limit exceeded");
+            return bal_bytecode_emit(program, BAL_BC_CALL_GENERIC, (types_index << 6) | (int)function_index) ||
+                   compile_error(error, "generic function call emission failed");
+        }
         return bal_bytecode_emit(program, BAL_BC_CALL, (int)function_index) ||
                compile_error(error, "bytecode instruction limit exceeded");
     }
@@ -1383,6 +1396,13 @@ int bal_bytecode_compile_program(const BalAstNode *root, BalBytecode *program,
                                       compiled_function_arities[i], function_locals.count);
         if (added_function < 0) return compile_error(error, "bytecode function metadata limit exceeded");
         BalBytecodeFunction *function_metadata = &program->functions[added_function];
+        function_metadata->generic_parameter_count = function->generic_parameter_count;
+        if (function_metadata->generic_parameter_count > 8) return compile_error(error, "generic parameter metadata limit exceeded");
+        for (size_t gi = 0; gi < function_metadata->generic_parameter_count; ++gi) {
+            int generic_name = bal_bytecode_add_string(program, function->generic_parameters[gi]);
+            if (generic_name < 0) return compile_error(error, "generic parameter name metadata limit exceeded");
+            function_metadata->generic_parameter_strings[gi] = generic_name;
+        }
         size_t parameter_slot = compiled_function_is_method[i] && !compiled_function_is_static[i] ? 1 : 0;
         for (const BalAstNode *param = params->child; param; param = param->next, ++parameter_slot) {
             if (param->declared_type[0]) {

@@ -249,16 +249,25 @@ function identity<T>(value: T): T { return value }
 function first<T>(items: array<T>): T { return items[0] }
 function nested<T>(items: array<array<T>>): array<T> { return items[0] }
 function choose<T, U>(first: T, second: U): U { return second }
+function empty<T>(): array<T> { return [] }
+
+show(identity<number>(42))
+show(choose<string, number>("answer", 42))
+let values = empty<number>()
 ```
 
 The bytecode VM infers each generic type from supplied arguments on every call,
 checks that repeated occurrences of each type variable resolve consistently,
 and validates the return value against the inferred types. Inference descends
-through array element types, including nested arrays, and applies inferred
-concrete element annotations to non-empty collections. Empty collections do
-not provide an element type to infer. This is runtime inference rather than a
-compile-time static type system. Explicit type arguments, generic constraints,
-and generic map-value inference are not implemented.
+through array elements and map keys/values, including nested collections, and
+applies inferred concrete annotations to non-empty collections. BAL maps use
+string keys, so a generic map key type resolves to `string`. Empty collections
+do not provide an element type to infer. This is runtime inference rather than
+a compile-time static type system. Named generic function calls may supply
+explicit type arguments in declaration order, which is useful when a function
+has no arguments from which to infer a type (for example, `empty<number>()`).
+Generic constraints and explicit generic arguments on method calls are not
+implemented yet.
 
 ## Typed class fields
 

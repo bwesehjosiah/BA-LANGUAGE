@@ -90,7 +90,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_CHECK_TYPE) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_CALL_GENERIC) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -110,6 +110,7 @@ int bal_bytecode_add_function(BalBytecode *program, size_t entry, size_t end,
     program->functions[index].method_name_string = -1;
     program->functions[index].return_type_string = -1;
     for (size_t i = 0; i < BAL_BC_MAX_LOCALS; ++i) program->functions[index].parameter_type_strings[i] = -1;
+    for (size_t i = 0; i < 8; ++i) program->functions[index].generic_parameter_strings[i] = -1;
     return (int)index;
 }
 
@@ -165,6 +166,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_ENUM_CONSTANT: return "ENUM_CONSTANT";
         case BAL_BC_TYPE_OF: return "TYPE_OF";
         case BAL_BC_CHECK_TYPE: return "CHECK_TYPE";
+        case BAL_BC_CALL_GENERIC: return "CALL_GENERIC";
         default: return "UNKNOWN";
     }
 }
@@ -190,7 +192,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_CHECK_TYPE)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_CALL_GENERIC)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -311,10 +313,12 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
                 if (depth[ip] < 2) return set_error(error, error_size, "operand stack underflow");
                 next--;
                 break;
-            case BAL_BC_CALL: {
-                if (in.operand < 0 || (size_t)in.operand >= program->function_count)
-                    return set_error(error, error_size, "function index out of range");
-                size_t arity = program->functions[in.operand].arity;
+            case BAL_BC_CALL: case BAL_BC_CALL_GENERIC: {
+                size_t function_index = in.opcode == BAL_BC_CALL_GENERIC ? (size_t)(in.operand & 63) : (size_t)in.operand;
+                if (in.operand < 0 || function_index >= program->function_count ||
+                    (in.opcode == BAL_BC_CALL_GENERIC && ((size_t)(in.operand >> 6) >= program->string_count || program->functions[function_index].generic_parameter_count == 0)))
+                    return set_error(error, error_size, "function or generic type argument index out of range");
+                size_t arity = program->functions[function_index].arity;
                 if ((size_t)depth[ip] < arity)
                     return set_error(error, error_size, "operand stack underflow");
                 next += 1 - (int)arity;
@@ -539,7 +543,7 @@ static int vm_infer_generic_type(const BalVmValue *value, const char *expected,
     if (expected[0] == '$' && expected[1]) {
         size_t n=1; while ((expected[n]>='a'&&expected[n]<='z')||(expected[n]>='A'&&expected[n]<='Z')||(expected[n]>='0'&&expected[n]<='9')||expected[n]=='_') n++;
         char name[32]; if(n>=sizeof(name)) return 0; memcpy(name,expected+1,n-1); name[n-1]=0;
-        size_t slot=8; for(size_t i=0;i<8;i++) if(bindings[i][0] && strcmp(bindings[i],name)==0) {slot=i;break;}
+        size_t slot=8;
         /* Bindings are stored as name:type in each slot. */
         for(size_t i=0;i<8;i++) { char *sep=strchr(bindings[i],':'); if(sep && (size_t)(sep-bindings[i])==strlen(name) && strncmp(bindings[i],name,strlen(name))==0) {slot=i;break;} }
         if(slot==8) for(size_t i=0;i<8;i++) if(!bindings[i][0]) {slot=i;break;}
@@ -554,6 +558,22 @@ static int vm_infer_generic_type(const BalVmValue *value, const char *expected,
         char inner[100]; size_t len=n-7; if(!len||len>=sizeof(inner)) return 0; memcpy(inner,expected+6,len); inner[len]=0;
         const BalVmArray *array=&arrays[value->array_id];
         for(size_t i=0;i<array->count;i++) if(!vm_infer_generic_type(&array->items[i],inner,arrays,array_count,maps,map_count,bindings,depth+1)) return 0;
+        return 1;
+    }
+    if (strncmp(expected, "map<", 4) == 0) {
+        size_t n=strlen(expected); if(n<10||expected[n-1]!='>'||value->type!=BAL_VM_MAP||value->map_id<0||(size_t)value->map_id>=map_count) return 0;
+        const char *comma=NULL; unsigned nesting=0;
+        for(size_t i=4;i<n-1;i++) { if(expected[i]=='<') nesting++; else if(expected[i]=='>') { if(!nesting) return 0; nesting--; } else if(expected[i]==','&&nesting==0) { comma=expected+i; break; } }
+        if(!comma) return 0;
+        char key_type[100], value_type[100]; size_t kl=(size_t)(comma-(expected+4)), vl=(size_t)((expected+n-1)-(comma+1));
+        if(!kl||kl>=sizeof(key_type)||!vl||vl>=sizeof(value_type)) return 0;
+        memcpy(key_type,expected+4,kl); key_type[kl]=0; memcpy(value_type,comma+1,vl); value_type[vl]=0;
+        BalVmMap *map=(BalVmMap *)&maps[value->map_id];
+        for(size_t i=0;i<map->count;i++) {
+            BalVmValue key={0}; key.type=BAL_VM_STRING; snprintf(key.string,sizeof(key.string),"%s",map->items[i].key);
+            if(!vm_infer_generic_type(&key,key_type,arrays,array_count,maps,map_count,bindings,depth+1) ||
+               !vm_infer_generic_type(&map->items[i].value,value_type,arrays,array_count,maps,map_count,bindings,depth+1)) return 0;
+        }
         return 1;
     }
     return vm_value_matches_collection_type(value,expected,arrays,array_count,maps,map_count,depth);
@@ -853,7 +873,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 for (size_t ai = 0; ai < argc; ++ai) {
                     int ti = fn->parameter_type_strings[ai + 1];
                     if (ti >= 0 && ((size_t)ti >= program->string_count || !(strchr(program->strings[ti], '$') ? vm_infer_generic_type(&stack[base + ai + 1], program->strings[ti], arrays, array_count, maps, map_count, generic_binding, 0) : vm_value_matches_collection_type(&stack[base + ai + 1], program->strings[ti], arrays, array_count, maps, map_count, 0)))) {
-                        snprintf(result->error, sizeof(result->error), "type error: parameter %zu of method '%s' requires %s.", ai + 1, program->strings[name_index], ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
+                        char required_type[100] = "valid type"; if (ti >= 0 && (size_t)ti < program->string_count) vm_resolve_generic_type(program->strings[ti], generic_binding, required_type, sizeof(required_type));
+                        snprintf(result->error, sizeof(result->error), "type error: parameter %zu of method '%s' requires %s.", ai + 1, program->strings[name_index], required_type); goto vm_raise;
                     }
                 }
                 for (size_t ai = 0; ai < argc; ++ai) {
@@ -896,7 +917,8 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 for (size_t ai = 0; ai < argc; ++ai) {
                     int ti = fn->parameter_type_strings[ai];
                     if (ti >= 0 && ((size_t)ti >= program->string_count || !(strchr(program->strings[ti], '$') ? vm_infer_generic_type(&stack[arg_base + ai], program->strings[ti], arrays, array_count, maps, map_count, generic_binding, 0) : vm_value_matches_collection_type(&stack[arg_base + ai], program->strings[ti], arrays, array_count, maps, map_count, 0)))) {
-                        snprintf(result->error, sizeof(result->error), "type error: parameter %zu of static method '%s' requires %s.", ai + 1, program->strings[name_index], ti >= 0 && (size_t)ti < program->string_count ? program->strings[ti] : "valid type"); goto vm_raise;
+                        char required_type[100] = "valid type"; if (ti >= 0 && (size_t)ti < program->string_count) vm_resolve_generic_type(program->strings[ti], generic_binding, required_type, sizeof(required_type));
+                        snprintf(result->error, sizeof(result->error), "type error: parameter %zu of static method '%s' requires %s.", ai + 1, program->strings[name_index], required_type); goto vm_raise;
                     }
                 }
                 for (size_t ai = 0; ai < argc; ++ai) {
@@ -1195,8 +1217,9 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 callee->locals[0] = closure->captured;
                 stack_count = base; frame_count++; ip = fn->entry; continue;
             }
-            case BAL_BC_CALL: {
-                const BalBytecodeFunction *fn = &program->functions[in.operand];
+            case BAL_BC_CALL: case BAL_BC_CALL_GENERIC: {
+                size_t function_index = in.opcode == BAL_BC_CALL_GENERIC ? (size_t)(in.operand & 63) : (size_t)in.operand;
+                const BalBytecodeFunction *fn = &program->functions[function_index];
                 if (frame_count + 1 >= BAL_BC_MAX_FRAMES) {
                     snprintf(result->error, sizeof(result->error), "%s", "call frame limit exceeded");
                     goto vm_raise;
@@ -1207,12 +1230,29 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 }
                 size_t base = stack_count - fn->arity;
                 char generic_binding[8][32] = {{0}};
+                if (in.opcode == BAL_BC_CALL_GENERIC) {
+                    const char *types = program->strings[(size_t)in.operand >> 6];
+                    size_t pos = 0;
+                    for (size_t gi = 0; gi < fn->generic_parameter_count; ++gi) {
+                        size_t end = pos; unsigned nesting = 0;
+                        while (types[end]) { if (types[end] == '<') nesting++; else if (types[end] == '>') { if (!nesting) break; nesting--; } else if (types[end] == ',' && nesting == 0) break; end++; }
+                        if (end == pos || end - pos >= 24 || (gi + 1 < fn->generic_parameter_count && types[end] != ',') || (gi + 1 == fn->generic_parameter_count && types[end] != 0)) {
+                            snprintf(result->error, sizeof(result->error), "%s", "explicit generic type argument count or syntax mismatch"); goto vm_raise;
+                        }
+                        size_t name_index = (size_t)fn->generic_parameter_strings[gi];
+                        if (name_index >= program->string_count || end - pos + strlen(program->strings[name_index]) + 2 > sizeof(generic_binding[gi])) { snprintf(result->error, sizeof(result->error), "%s", "invalid generic parameter metadata"); goto vm_raise; }
+                        snprintf(generic_binding[gi], sizeof(generic_binding[gi]), "%s:%.*s", program->strings[name_index], (int)(end - pos), types + pos);
+                        pos = types[end] == ',' ? end + 1 : end;
+                    }
+                }
                 for (size_t ai = 0; ai < fn->arity; ++ai) {
                     int type_index = fn->parameter_type_strings[ai];
                     if (type_index >= 0 && ((size_t)type_index >= program->string_count ||
                         !(strchr(program->strings[type_index], '$') ? vm_infer_generic_type(&stack[base + ai], program->strings[type_index], arrays, array_count, maps, map_count, generic_binding, 0) : vm_value_matches_collection_type(&stack[base + ai], program->strings[type_index], arrays, array_count, maps, map_count, 0)))) {
-                        snprintf(result->error, sizeof(result->error), "type error: parameter %zu of function requires %s.", ai + 1,
-                                 type_index >= 0 && (size_t)type_index < program->string_count ? program->strings[type_index] : "valid type");
+                        char required_type[100] = "valid type";
+                        if (type_index >= 0 && (size_t)type_index < program->string_count)
+                            vm_resolve_generic_type(program->strings[type_index], generic_binding, required_type, sizeof(required_type));
+                        snprintf(result->error, sizeof(result->error), "type error: parameter %zu of function requires %s.", ai + 1, required_type);
                         goto vm_raise;
                     }
                 }
@@ -1224,7 +1264,7 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
                 memset(callee, 0, sizeof(*callee));
                 callee->return_ip = ip + 1;
                 callee->stack_base = base;
-                callee->function_index = (size_t)in.operand;
+                callee->function_index = function_index;
                 callee->closure_id = -1;
                 memcpy(callee->generic_bindings, generic_binding, sizeof(generic_binding));
                 for (size_t i = 0; i < fn->arity; ++i)

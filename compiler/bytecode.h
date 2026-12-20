@@ -70,7 +70,8 @@ typedef enum {
     BAL_BC_PRINT,
     BAL_BC_ENUM_CONSTANT,
     BAL_BC_TYPE_OF,
-    BAL_BC_CHECK_TYPE
+    BAL_BC_CHECK_TYPE,
+    BAL_BC_CALL_GENERIC
 } BalOpcode;
 
 typedef struct {
@@ -92,6 +93,8 @@ typedef struct {
     int is_closure;
     int parameter_type_strings[BAL_BC_MAX_LOCALS];
     int return_type_string;
+    int generic_parameter_strings[8];
+    size_t generic_parameter_count;
 } BalBytecodeFunction;
 
 typedef struct { int owner_class; int name_string; int type_string; int is_static; int is_private; int is_protected; } BalBytecodeField;

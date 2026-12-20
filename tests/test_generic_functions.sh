@@ -40,7 +40,7 @@ show(0)
 same(7, "wrong")
 BAL
 if "$TMP" "$SRC" >"$SRC.out" 2>&1; then echo 'generic arguments with different types unexpectedly succeeded' >&2; exit 1; fi
-grep -q 'parameter 2 of function requires $T' "$SRC.out"
+grep -q 'parameter 2 of function requires number' "$SRC.out"
 cat > "$SRC" <<'BAL'
 function invalid<T>(value: T): T { return "wrong" }
 show(0)
