@@ -174,6 +174,8 @@ int main(void) {
     if (!run_program("class User {\n let age = 21\n}\nlet user = User()\nshow(user.age)\n", 21.0)) return 1;
     if (!run_program("class User {\n let age = 0\n function init(value) { this.age = value }\n}\nlet user = User(34)\nshow(user.age)\n", 34.0)) return 1;
     if (!run_program("class Counter {\n let value = 4\n function add(amount) { this.value = this.value + amount }\n function read() { return this.value }\n}\nlet counter = Counter()\ncounter.add(6)\nshow(counter.read())\n", 10.0)) return 1;
+    if (!run_program("class Base {\n let base = 2\n function init(value) { this.base = value }\n function base_score() { return this.base }\n}\nclass Child extends Base {\n let extra = 3\n function init(value) { super.init(value) }\n function total_score() { return super.base_score() + this.extra }\n}\nlet child = Child(10)\nshow(child.total_score())\n", 13.0)) return 1;
+    if (!run_program("class Parent {\n let inherited = 41\n function inherited_score() { return this.inherited }\n}\nclass Descendant extends Parent {\n let own = 1\n}\nlet value = Descendant()\nshow(value.inherited_score() + value.own)\n", 42.0)) return 1;
     if (!run_string_program("class Person {\n let name = \"Unknown\"\n function init(value) { this.name = value }\n function get_name() { return this.name }\n}\nlet person = Person(\"Josiah\")\nshow(person.get_name())\n", "Josiah")) return 1;
     if (!run_string_program("class User {\n let name = \"Josiah\"\n}\nlet user = User()\nshow(user.name)\n", "Josiah")) return 1;
     if (!run_program("class User {\n let age = 18\n}\nlet first = User()\nlet second = User()\nfirst.age = 25\nshow(second.age)\n", 18.0)) return 1;
