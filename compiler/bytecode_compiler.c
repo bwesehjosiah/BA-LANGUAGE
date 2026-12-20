@@ -42,6 +42,7 @@ typedef struct {
     size_t continues[BAL_BC_MAX_LOOP_JUMPS];
     size_t continue_count;
     int continue_target_known;
+    int is_loop;
 } BytecodeLoop;
 static BytecodeLoop loop_stack[BAL_BC_MAX_LOOP_DEPTH];
 static size_t loop_depth;
@@ -56,11 +57,21 @@ static int loop_push(size_t start, int target_known, size_t target,
     loop->start = start;
     loop->continue_target_known = target_known;
     loop->continue_target = target;
+    loop->is_loop = 1;
+    return 1;
+}
+
+static int switch_push(BalBytecodeCompileError *error) {
+    if (loop_depth >= BAL_BC_MAX_LOOP_DEPTH)
+        return compile_error(error, "switch nesting limit exceeded");
+    BytecodeLoop *context = &loop_stack[loop_depth++];
+    memset(context, 0, sizeof(*context));
+    context->is_loop = 0;
     return 1;
 }
 
 static int loop_emit_break(BalBytecode *program, BalBytecodeCompileError *error) {
-    if (!loop_depth) return compile_error(error, "break is only valid inside a loop");
+    if (!loop_depth) return compile_error(error, "break is only valid inside a loop or switch");
     BytecodeLoop *loop = &loop_stack[loop_depth - 1];
     if (loop->break_count >= BAL_BC_MAX_LOOP_JUMPS)
         return compile_error(error, "too many break statements in one loop");
@@ -71,8 +82,10 @@ static int loop_emit_break(BalBytecode *program, BalBytecodeCompileError *error)
 }
 
 static int loop_emit_continue(BalBytecode *program, BalBytecodeCompileError *error) {
-    if (!loop_depth) return compile_error(error, "continue is only valid inside a loop");
-    BytecodeLoop *loop = &loop_stack[loop_depth - 1];
+    size_t index = loop_depth;
+    while (index > 0 && !loop_stack[index - 1].is_loop) index--;
+    if (!index) return compile_error(error, "continue is only valid inside a loop");
+    BytecodeLoop *loop = &loop_stack[index - 1];
     if (loop->continue_target_known)
         return bal_bytecode_emit(program, BAL_BC_JUMP, (int)loop->continue_target) ||
                compile_error(error, "continue instruction emission failed");
@@ -721,6 +734,70 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
                 if(!emit_statements(else_block->child,program,locals,error)) return 0;
                 program->instructions[end_jump].operand=(int)program->instruction_count;
             } else program->instructions[false_jump].operand=(int)program->instruction_count;
+        } else if (statement->kind == BAL_N_SWITCH) {
+            const BalAstNode *selector = statement->child;
+            if (!selector) return compile_error(error, "malformed switch statement");
+            int selector_slot = -1;
+            if (!add_temporary_local(locals, &selector_slot, error) ||
+                !emit_expression(selector, program, locals, error) ||
+                !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, selector_slot))
+                return error && error->message[0] ? 0 : compile_error(error, "switch selector setup failed");
+            const BalAstNode *arms[128];
+            size_t arm_count = 0;
+            const BalAstNode *fallback = NULL;
+            size_t body_jumps[128];
+            size_t body_jump_count = 0;
+            size_t end_jumps[128];
+            size_t end_jump_count = 0;
+            for (const BalAstNode *arm = selector->next; arm; arm = arm->next) {
+                if (arm_count >= 128) return compile_error(error, "switch case limit exceeded");
+                if (arm->kind == BAL_N_DEFAULT) {
+                    if (fallback) return compile_error(error, "duplicate default switch arm");
+                    if (!arm->child || arm->child->kind != BAL_N_BLOCK || arm->child->next)
+                        return compile_error(error, "malformed default switch arm");
+                    fallback = arm;
+                } else if (arm->kind == BAL_N_CASE) {
+                    const BalAstNode *case_value = arm->child;
+                    const BalAstNode *case_body = case_value ? case_value->next : NULL;
+                    if (!case_value || !case_body || case_body->kind != BAL_N_BLOCK || case_body->next)
+                        return compile_error(error, "malformed switch case arm");
+                    arms[arm_count++] = arm;
+                    if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, selector_slot) ||
+                        !emit_expression(case_value, program, locals, error) ||
+                        !bal_bytecode_emit(program, BAL_BC_EQUAL, 0))
+                        return error && error->message[0] ? 0 : compile_error(error, "switch comparison emission failed");
+                    size_t next_case = program->instruction_count;
+                    if (!bal_bytecode_emit(program, BAL_BC_JUMP_IF_FALSE, 0))
+                        return compile_error(error, "switch comparison jump failed");
+                    if (body_jump_count >= 128 || !bal_bytecode_emit(program, BAL_BC_JUMP, 0))
+                        return compile_error(error, "switch case jump limit exceeded");
+                    body_jumps[body_jump_count++] = program->instruction_count - 1;
+                    program->instructions[next_case].operand = (int)program->instruction_count;
+                } else return compile_error(error, "invalid switch arm");
+            }
+            size_t fallback_jump = program->instruction_count;
+            if (!bal_bytecode_emit(program, BAL_BC_JUMP, 0))
+                return compile_error(error, "switch default jump emission failed");
+            if (!switch_push(error)) return 0;
+            for (size_t i = 0; i < arm_count; ++i) {
+                const BalAstNode *case_value = arms[i]->child;
+                const BalAstNode *case_body = case_value->next;
+                program->instructions[body_jumps[i]].operand = (int)program->instruction_count;
+                if (!emit_statements(case_body->child, program, locals, error)) return 0;
+                if (end_jump_count >= 128 || !bal_bytecode_emit(program, BAL_BC_JUMP, 0))
+                    return compile_error(error, "switch exit jump limit exceeded");
+                end_jumps[end_jump_count++] = program->instruction_count - 1;
+            }
+            if (fallback) {
+                program->instructions[fallback_jump].operand = (int)program->instruction_count;
+                if (!emit_statements(fallback->child->child, program, locals, error)) return 0;
+            } else {
+                program->instructions[fallback_jump].operand = (int)program->instruction_count;
+            }
+            size_t switch_end = program->instruction_count;
+            for (size_t i = 0; i < end_jump_count; ++i)
+                program->instructions[end_jumps[i]].operand = (int)switch_end;
+            loop_pop_and_patch(program, 0, switch_end);
         } else if (statement->kind == BAL_N_REPEAT) {
             const BalAstNode *count = statement->child;
             const BalAstNode *body = count ? count->next : NULL;
