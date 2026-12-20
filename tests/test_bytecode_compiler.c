@@ -159,6 +159,12 @@ int main(void) {
     if (!run_program("i = 0\ntotal = 0\nwhile i < 6 {\n i = i + 1\n if i == 2 { continue }\n if i == 5 { break }\n total = total + i\n}\nshow(total)\n", 8.0)) { puts("while break/continue failed"); return 1; }
     if (!run_program("i = 0\ntotal = 0\nwhile i < 3 {\n i = i + 1\n j = 0\n while j < 3 {\n  j = j + 1\n  if j == 2 { break }\n  total = total + 1\n }\n}\nshow(total)\n", 3.0)) { puts("nested loop break scope failed"); return 1; }
     if (!rejects_program("break\nshow(1)\n")) { puts("break outside loop was accepted"); return 1; }
+    if (!run_program("total = 0\nfor value in [2, 3, 4] { total = total + value }\nshow(total)\n", 9.0)) { puts("array for-in bytecode support failed"); return 1; }
+    if (!run_program("total = 0\nfor value in 1..4 { total = total + value }\nshow(total)\n", 10.0)) { puts("ascending range bytecode support failed"); return 1; }
+    if (!run_program("total = 0\nfor value in 4..1 { total = total + value }\nshow(total)\n", 10.0)) { puts("descending range bytecode support failed"); return 1; }
+    if (!run_program("total = 0\nfor value in -2..2 { total = total + value }\nshow(total)\n", 0.0)) { puts("negative range bytecode support failed"); return 1; }
+    if (!run_program("total = 0\nfor value in 1..6 {\n if value == 2 { continue }\n if value == 5 { break }\n total = total + value\n}\nshow(total)\n", 8.0)) { puts("range loop break/continue failed"); return 1; }
+    if (!fails_program("for value in 1.5..3 { show(value) }\nshow(0)\n")) { puts("fractional range endpoints were accepted"); return 1; }
     if (!run_program("let x = 5\nif x == 4 {\n show(1)\n} else {\n show(9)\n}\n", 9.0)) return 1;
     if (!run_program("function square(x) {\n return x * x\n}\nshow(square(5))\n", 25.0)) return 1;
     if (!run_program("function combine(a, b) {\n return a * 10 + b\n}\nshow(combine(4, 2))\n", 42.0)) return 1;

@@ -61,7 +61,8 @@ typedef enum {
     BAL_BC_CLASS_STATIC_OBJECT,
     BAL_BC_REPEAT_CHECK,
     BAL_BC_ARRAY_APPEND,
-    BAL_BC_ARRAY_REMOVE
+    BAL_BC_ARRAY_REMOVE,
+    BAL_BC_RANGE_CHECK
 } BalOpcode;
 
 typedef struct {

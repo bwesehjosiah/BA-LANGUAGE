@@ -39,7 +39,7 @@ int bal_bytecode_add_string(BalBytecode *program, const char *value) {
 
 int bal_bytecode_emit(BalBytecode *program, BalOpcode opcode, int operand) {
     if (!program || program->instruction_count >= BAL_BC_MAX_INSTRUCTIONS) return 0;
-    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_ARRAY_REMOVE) return 0;
+    if (opcode < BAL_BC_CONSTANT || opcode > BAL_BC_RANGE_CHECK) return 0;
     program->instructions[program->instruction_count++] = (BalInstruction){opcode, operand};
     return 1;
 }
@@ -97,6 +97,7 @@ const char *bal_opcode_name(BalOpcode opcode) {
         case BAL_BC_REPEAT_CHECK: return "REPEAT_CHECK";
         case BAL_BC_ARRAY_APPEND: return "ARRAY_APPEND";
         case BAL_BC_ARRAY_REMOVE: return "ARRAY_REMOVE";
+        case BAL_BC_RANGE_CHECK: return "RANGE_CHECK";
         default: return "UNKNOWN";
     }
 }
@@ -122,7 +123,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
         size_t ip = queue[head++];
         BalInstruction in = program->instructions[ip];
         int next = depth[ip], conditional = 0, jump = 0;
-        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_ARRAY_REMOVE)
+        if (in.opcode < BAL_BC_CONSTANT || in.opcode > BAL_BC_RANGE_CHECK)
             return set_error(error, error_size, "invalid opcode");
         switch (in.opcode) {
             case BAL_BC_STRING_CONSTANT:
@@ -163,6 +164,7 @@ static int verify_region(const BalBytecode *program, size_t start, size_t end,
             case BAL_BC_ARRAY_LENGTH:
             case BAL_BC_MAP_KEYS:
             case BAL_BC_REPEAT_CHECK:
+            case BAL_BC_RANGE_CHECK:
                 if (depth[ip] < 1) return set_error(error, error_size, "operand stack underflow");
                 break;
             case BAL_BC_POP:
@@ -405,12 +407,18 @@ int bal_vm_execute(const BalBytecode *program, BalVmResult *result) {
             program->functions[frames[frame_count].function_index].local_count;
         switch (in.opcode) {
             case BAL_BC_REPEAT_CHECK:
+            case BAL_BC_RANGE_CHECK:
                 if (stack_count < 1 || stack[stack_count - 1].type != BAL_VM_NUMBER ||
                     !isfinite(stack[stack_count - 1].number) ||
-                    stack[stack_count - 1].number < 0 ||
-                    stack[stack_count - 1].number > 100000 ||
-                    floor(stack[stack_count - 1].number) != stack[stack_count - 1].number) {
-                    snprintf(result->error, sizeof(result->error), "%s", "repeat count must be a whole number from 0 to 100000");
+                    floor(stack[stack_count - 1].number) != stack[stack_count - 1].number ||
+                    (in.opcode == BAL_BC_REPEAT_CHECK &&
+                     (stack[stack_count - 1].number < 0 || stack[stack_count - 1].number > 100000)) ||
+                    (in.opcode == BAL_BC_RANGE_CHECK &&
+                     (stack[stack_count - 1].number < -1000000000.0 || stack[stack_count - 1].number > 1000000000.0))) {
+                    snprintf(result->error, sizeof(result->error), "%s",
+                        in.opcode == BAL_BC_REPEAT_CHECK ?
+                        "repeat count must be a whole number from 0 to 100000" :
+                        "range endpoints must be whole numbers within the supported integer range");
                     return 0;
                 }
                 break;

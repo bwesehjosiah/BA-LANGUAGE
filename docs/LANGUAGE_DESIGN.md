@@ -76,9 +76,10 @@ small stateful-function feature, not yet a general lexical-closure system.
 The bytecode compiler and VM also support first-assignment variable creation
 and `repeat` loops. Bytecode repeat counts are checked at runtime for whole
 numbers from 0 through 100000. The AST runtime remains ahead of the VM for some features: `remember`
-callables and `for`/range loop parity are still in progress. Bytecode `while`
-and `repeat` loops support nested `break` and `continue`. Bytecode array
-mutation methods support `add`, `append`, and `remove` for array values.
+callables are still in progress. The bytecode VM supports array and inclusive
+ascending/descending numeric `for-in` loops, plus nested `break` and `continue`
+in `while`, `repeat`, and `for` loops. Bytecode array mutation methods support
+`add`, `append`, and `remove` for array values.
 
 ## Design principles
 

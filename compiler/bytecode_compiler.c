@@ -23,6 +23,7 @@ static BalToken compiled_class_names[BAL_BC_MAX_FUNCTIONS];
 static size_t compiled_class_count;
 static const BalAstNode *compiled_program_root;
 static int compile_error(BalBytecodeCompileError *error, const char *message);
+static int add_local(LocalTable *locals, BalToken name);
 static char repeat_local_names[BAL_BC_MAX_LOCALS][40];
 static size_t repeat_local_name_count;
 #define BAL_BC_MAX_LOOP_DEPTH 64
@@ -83,6 +84,19 @@ static void loop_pop_and_patch(BalBytecode *program, size_t continue_target,
         program->instructions[loop.continues[i]].operand = (int)continue_target;
     for (size_t i = 0; i < loop.break_count; ++i)
         program->instructions[loop.breaks[i]].operand = (int)break_target;
+}
+
+static int add_temporary_local(LocalTable *locals, int *slot,
+                               BalBytecodeCompileError *error) {
+    if (repeat_local_name_count >= BAL_BC_MAX_LOCALS)
+        return compile_error(error, "bytecode temporary local limit exceeded");
+    char *name = repeat_local_names[repeat_local_name_count];
+    snprintf(name, 40, "__bal_temp_%zu", repeat_local_name_count++);
+    BalToken token = {.type=BAL_T_IDENTIFIER, .start=name, .length=strlen(name),
+                      .line=0, .column=0};
+    *slot = add_local(locals, token);
+    if (*slot < 0) return compile_error(error, "bytecode temporary local allocation failed");
+    return 1;
 }
 
 static int compile_error(BalBytecodeCompileError *error, const char *message) {
@@ -618,14 +632,8 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             const BalAstNode *body = count ? count->next : NULL;
             if (!count || !body || body->kind != BAL_N_BLOCK || body->next)
                 return compile_error(error, "malformed repeat statement");
-            if (repeat_local_name_count >= BAL_BC_MAX_LOCALS)
-                return compile_error(error, "repeat loop local limit exceeded");
-            char *hidden_name = repeat_local_names[repeat_local_name_count];
-            snprintf(hidden_name, 40, "__bal_repeat_%zu", repeat_local_name_count++);
-            BalToken hidden_token = {.type=BAL_T_IDENTIFIER, .start=hidden_name,
-                                     .length=strlen(hidden_name), .line=0, .column=0};
-            int counter_slot = add_local(locals, hidden_token);
-            if (counter_slot < 0) return compile_error(error, "repeat loop local allocation failed");
+            int counter_slot = -1;
+            if (!add_temporary_local(locals, &counter_slot, error)) return 0;
             if (!emit_expression(count, program, locals, error) ||
                 !bal_bytecode_emit(program, BAL_BC_REPEAT_CHECK, 0) ||
                 !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, counter_slot))
@@ -664,6 +672,129 @@ static int emit_statements(const BalAstNode *statement, BalBytecode *program,
             if(!bal_bytecode_emit(program,BAL_BC_JUMP,(int)loop_start)) return compile_error(error,"bytecode instruction limit exceeded");
             program->instructions[exit_jump].operand=(int)program->instruction_count;
             loop_pop_and_patch(program, loop_start, program->instruction_count);
+        } else if (statement->kind == BAL_N_FOR) {
+            const BalAstNode *variable = statement->child;
+            const BalAstNode *iterable = variable ? variable->next : NULL;
+            const BalAstNode *body = iterable ? iterable->next : NULL;
+            if (!variable || variable->kind != BAL_N_IDENTIFIER || !iterable ||
+                !body || body->kind != BAL_N_BLOCK || body->next)
+                return compile_error(error, "malformed for-in statement");
+            int variable_slot = find_local(locals, variable->token);
+            if (variable_slot < 0) variable_slot = add_local(locals, variable->token);
+            if (variable_slot < 0) return compile_error(error, "for-in variable local limit exceeded");
+            int current_slot = -1, end_slot = -1, direction_slot = -1;
+            if (iterable->kind == BAL_N_RANGE) {
+                const BalAstNode *first = iterable->child;
+                const BalAstNode *last = first ? first->next : NULL;
+                if (!first || !last || last->next)
+                    return compile_error(error, "malformed numeric range");
+                if (!add_temporary_local(locals, &current_slot, error) ||
+                    !add_temporary_local(locals, &end_slot, error) ||
+                    !add_temporary_local(locals, &direction_slot, error)) return 0;
+                int one = bal_bytecode_add_constant(program, 1.0);
+                if (one < 0 || !emit_expression(first, program, locals, error) ||
+                    !bal_bytecode_emit(program, BAL_BC_RANGE_CHECK, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, current_slot) ||
+                    !emit_expression(last, program, locals, error) ||
+                    !bal_bytecode_emit(program, BAL_BC_RANGE_CHECK, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, end_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, current_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, end_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_LESS_EQUAL, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, direction_slot))
+                    return error && error->message[0] ? 0 : compile_error(error, "numeric range setup failed");
+                size_t loop_start = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, direction_slot))
+                    return compile_error(error, "numeric range condition failed");
+                size_t descending_jump = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_JUMP_IF_FALSE, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, current_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, end_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_LESS_EQUAL, 0))
+                    return compile_error(error, "numeric range ascending condition failed");
+                size_t ascending_exit = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_JUMP_IF_FALSE, 0))
+                    return compile_error(error, "numeric range exit failed");
+                size_t body_jump = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_JUMP, 0))
+                    return compile_error(error, "numeric range body jump failed");
+                program->instructions[descending_jump].operand = (int)program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, current_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, end_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_GREATER_EQUAL, 0))
+                    return compile_error(error, "numeric range descending condition failed");
+                size_t descending_exit = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_JUMP_IF_FALSE, 0))
+                    return compile_error(error, "numeric range descending exit failed");
+                size_t body_start = program->instruction_count;
+                program->instructions[body_jump].operand = (int)body_start;
+                if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, current_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, variable_slot) ||
+                    !loop_push(loop_start, 0, 0, error) ||
+                    !emit_statements(body->child, program, locals, error)) return 0;
+                size_t continue_target = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, direction_slot))
+                    return compile_error(error, "numeric range increment failed");
+                size_t decrement_jump = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_JUMP_IF_FALSE, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, current_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_CONSTANT, one) ||
+                    !bal_bytecode_emit(program, BAL_BC_ADD, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, current_slot))
+                    return compile_error(error, "numeric range increment failed");
+                size_t increment_back = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_JUMP, (int)loop_start))
+                    return compile_error(error, "numeric range loop jump failed");
+                program->instructions[decrement_jump].operand = (int)program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, current_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_CONSTANT, one) ||
+                    !bal_bytecode_emit(program, BAL_BC_SUBTRACT, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, current_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_JUMP, (int)loop_start))
+                    return compile_error(error, "numeric range decrement failed");
+                (void)increment_back;
+                size_t exit_target = program->instruction_count;
+                program->instructions[ascending_exit].operand = (int)exit_target;
+                program->instructions[descending_exit].operand = (int)exit_target;
+                loop_pop_and_patch(program, continue_target, exit_target);
+            } else {
+                int collection_slot = -1, index_slot = -1;
+                if (!add_temporary_local(locals, &collection_slot, error) ||
+                    !add_temporary_local(locals, &index_slot, error) ||
+                    !emit_expression(iterable, program, locals, error) ||
+                    !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, collection_slot))
+                    return error && error->message[0] ? 0 : compile_error(error, "array for-in setup failed");
+                int zero = bal_bytecode_add_constant(program, 0.0);
+                int one = bal_bytecode_add_constant(program, 1.0);
+                if (zero < 0 || one < 0 ||
+                    !bal_bytecode_emit(program, BAL_BC_CONSTANT, zero) ||
+                    !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, index_slot))
+                    return compile_error(error, "array for-in index setup failed");
+                size_t loop_start = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, index_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, collection_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_ARRAY_LENGTH, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_LESS, 0))
+                    return compile_error(error, "array for-in condition failed");
+                size_t exit_jump = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_JUMP_IF_FALSE, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, collection_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, index_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_ARRAY_GET, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, variable_slot) ||
+                    !loop_push(loop_start, 0, 0, error) ||
+                    !emit_statements(body->child, program, locals, error)) return 0;
+                size_t continue_target = program->instruction_count;
+                if (!bal_bytecode_emit(program, BAL_BC_LOAD_LOCAL, index_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_CONSTANT, one) ||
+                    !bal_bytecode_emit(program, BAL_BC_ADD, 0) ||
+                    !bal_bytecode_emit(program, BAL_BC_STORE_LOCAL, index_slot) ||
+                    !bal_bytecode_emit(program, BAL_BC_JUMP, (int)loop_start))
+                    return compile_error(error, "array for-in increment failed");
+                size_t exit_target = program->instruction_count;
+                program->instructions[exit_jump].operand = (int)exit_target;
+                loop_pop_and_patch(program, continue_target, exit_target);
+            }
         } else if (statement->kind == BAL_N_BREAK) {
             if (statement->child) return compile_error(error, "malformed break statement");
             if (!loop_emit_break(program, error)) return 0;
