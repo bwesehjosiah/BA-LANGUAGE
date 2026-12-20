@@ -6,5 +6,5 @@ Architectures: aarch64
 Components: main
 Description: BA LANGUAGE Termux packages
 SHA256:
- 8909a05826a8b37690a89949bb493218d9eab6bc0abbc3a4ffce652e4dbef7bf 387 dists/stable/main/binary-aarch64/Packages
- fe33803b512c6460d98d6c1df7e1f0a02d3e2f3f09c3ceb9a5dd46df543472c8 309 dists/stable/main/binary-aarch64/Packages.gz
+ c5d7ad020feb5bc7cd1e0c6b4388a3159908c6183e7f8c6e5ef366031c9a46c4 387 dists/stable/main/binary-aarch64/Packages
+ 92d31c6455b12030434f388d0b6f8a5254e607f751d2f28c865173858e7e026c 310 dists/stable/main/binary-aarch64/Packages.gz
