@@ -1,12 +1,12 @@
 Package: bal
-Version: 0.1.13
+Version: 0.1.14
 Architecture: aarch64
 Section: devel
 Priority: optional
 Maintainer: Boi Achiver <bwesehjosiah3@gmail.com>
 Description: BA LANGUAGE interpreter
  A standalone interpreter for the BA LANGUAGE programming language.
-Filename: pool/main/b/bal/bal_0.1.13_aarch64.deb
+Filename: pool/main/b/bal/bal_0.1.14_aarch64.deb
 Size: 38516
-SHA256: f5f49dde2c46e42368d9809aed4468323b60ff0c6d2362ef0c8c9bdcdc80734a
+SHA256: a2c3ffc21fe5fe804355b9854acc4461f885f93c6ea1093ffb48f14510c2bf2f
 
