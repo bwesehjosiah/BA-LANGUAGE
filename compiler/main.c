@@ -12,6 +12,7 @@
 #include <ctype.h>
 #include "lexer.c"
 #include "parser.c"
+#include "sql_runtime.c"
 #include "ast_runtime.c"
 #include "bytecode.c"
 #include "bytecode_compiler.c"

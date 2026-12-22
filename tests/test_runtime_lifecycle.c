@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include "../compiler/lexer.c"
 #include "../compiler/parser.c"
+#include "../compiler/sql_runtime.c"
 #include "../compiler/ast_runtime.c"
 
 int main(void) {

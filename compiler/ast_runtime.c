@@ -1,4 +1,7 @@
 #include "ast_runtime.h"
+#include "sql_runtime.h"
+#include "gui.h"
+#include "gui.c"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -425,21 +428,21 @@ static int builtin_number_args(BalAstNode *args, int expected, const char *name,
     int count=0;
     for(BalAstNode *a=args?args->child:NULL;a;a=a->next) {
         if(count>=expected) {
-            bal_runtime_error("%s() expects %d argument%s.\\n",name,expected,expected==1?"":"s");
+            bal_runtime_error("%s() expects %d argument%s.\n",name,expected,expected==1?"":"s");
             ast_runtime_error=1;
             return 0;
         }
         values[count]=eval(a);
         if(ast_runtime_error)return 0;
         if(values[count].is_string||values[count].is_array) {
-            bal_runtime_error("%s() requires numeric arguments.\\n",name);
+            bal_runtime_error("%s() requires numeric arguments.\n",name);
             ast_runtime_error=1;
             return 0;
         }
         count++;
     }
     if(count!=expected) {
-        bal_runtime_error("%s() expects %d argument%s, got %d.\\n",name,expected,expected==1?"":"s",count);
+        bal_runtime_error("%s() expects %d argument%s, got %d.\n",name,expected,expected==1?"":"s",count);
         ast_runtime_error=1;
         return 0;
     }
@@ -513,10 +516,10 @@ static AstValue string_split(const char *text, const char *separator) {
 }
 
 static AstValue invoke_ast_callable(BalAstNode *params,BalAstNode *body,BalAstNode *args,const char *name,AstObject *receiver,int declaring_class,int require_return){
- AstValue values[32];int argc=0;for(BalAstNode*a=args?args->child:NULL;a;a=a->next){if(argc>=32){bal_runtime_error("too many arguments for '%s'.\\n",name);ast_runtime_error=1;return number_value(0);}values[argc++]=eval(a);if(ast_runtime_error)return number_value(0);}
+ AstValue values[32];int argc=0;for(BalAstNode*a=args?args->child:NULL;a;a=a->next){if(argc>=32){bal_runtime_error("too many arguments for '%s'.\n",name);ast_runtime_error=1;return number_value(0);}values[argc++]=eval(a);if(ast_runtime_error)return number_value(0);}
  int expected=0;for(BalAstNode*p=params?params->child:NULL;p;p=p->next)expected++;
- if(argc!=expected){bal_runtime_error("'%s' expects %d arguments, got %d.\\n",name,expected,argc);ast_runtime_error=1;return number_value(0);}
- if(ast_call_depth>=AST_MAX_CALL_DEPTH){bal_runtime_error("maximum function call depth exceeded.\\n");ast_runtime_error=1;return number_value(0);}
+ if(argc!=expected){bal_runtime_error("'%s' expects %d arguments, got %d.\n",name,expected,argc);ast_runtime_error=1;return number_value(0);}
+ if(ast_call_depth>=AST_MAX_CALL_DEPTH){bal_runtime_error("maximum function call depth exceeded.\n");ast_runtime_error=1;return number_value(0);}
  AstVariable saved[AST_MAX_VARS];int saved_count=ast_var_count;memcpy(saved,ast_vars,sizeof(ast_vars));
  int was_returning=ast_returning;AstValue previous_return=ast_return_value;
  int saved_gc_root_count=0;
@@ -530,7 +533,7 @@ static AstValue invoke_ast_callable(BalAstNode *params,BalAstNode *body,BalAstNo
  if(!ast_runtime_error&&body&&body->declared_type[0]&&returned&&!value_matches_declared_type(body->declared_type,result)){bal_runtime_error("type error: function '%s' must return %s.\n",name,body->declared_type);ast_runtime_error=1;}
  ast_call_depth--;
  memcpy(ast_vars,saved,sizeof(ast_vars));ast_var_count=saved_count;ast_returning=was_returning;ast_return_value=previous_return;while(saved_gc_root_count-->0)runtime_gc_root_pop();ast_loop_depth=saved_loop_depth;ast_control_depth=saved_control_depth;memcpy(ast_control_contexts,saved_controls,sizeof(saved_controls));ast_breaking=saved_breaking;ast_continuing=saved_continuing;ast_switch_breaking=saved_switch_breaking;ast_super_class_index=saved_super_class;ast_current_class_index=saved_current_class;
- if(ast_runtime_error)return number_value(0);if(require_return&&!returned){bal_runtime_error("function '%s' finished without returning a value.\\n",name);ast_runtime_error=1;return number_value(0);}return returned?result:number_value(0);
+ if(ast_runtime_error)return number_value(0);if(require_return&&!returned){bal_runtime_error("function '%s' finished without returning a value.\n",name);ast_runtime_error=1;return number_value(0);}return returned?result:number_value(0);
 }
 static BalAstNode *class_method_from(int class_id,const char *name,int *owner){
  while(class_id>=0){AstClass *klass=&ast_classes[class_id];
@@ -542,10 +545,171 @@ static BalAstNode *class_method_from(int class_id,const char *name,int *owner){
 static int static_property_index(AstClass *klass,const char *name){if(!klass)return -1;for(int i=0;i<klass->static_property_count;i++)if(strcmp(klass->static_properties[i].name,name)==0)return i;return -1;}
 static int static_property_owner(int class_id,const char *name,int *owner){while(class_id>=0){int pi=static_property_index(&ast_classes[class_id],name);if(pi>=0){if(owner)*owner=class_id;return pi;}class_id=ast_classes[class_id].parent[0]?class_index(ast_classes[class_id].parent):-1;}return -1;}
 static BalAstNode *class_static_method_from(int class_id,const char *name,int *owner){while(class_id>=0){AstClass *klass=&ast_classes[class_id];for(BalAstNode*m=klass->body?klass->body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION&&m->is_static){char b[100];token_text(child_at(m,0)->token,b,sizeof(b));if(strcmp(b,name)==0){if(owner)*owner=class_id;return m;}}class_id=klass->parent[0]?class_index(klass->parent):-1;}return NULL;}
-static int class_initialize_fields(AstClass *klass,AstObject *object){int owner=class_index(klass->name);if(klass->parent[0]){int parent=class_index(klass->parent);if(parent<0){bal_runtime_error("unknown parent class '%s'.\\n",klass->parent);ast_runtime_error=1;return 0;}if(!class_initialize_fields(&ast_classes[parent],object))return 0;}for(BalAstNode *member=klass->body?klass->body->child:NULL;member;member=member->next)if(member->kind==BAL_N_LET&&!member->is_static){char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));AstValue initial=eval(child_at(member,1));if(ast_runtime_error||!object_property_set(object,property_name,initial))return 0;int pi=object_property_index(object,property_name);if(pi>=0){object->properties[pi].is_private=member->visibility==1;object->properties[pi].owner_class=owner;}}return 1;}
+static int class_initialize_fields(AstClass *klass,AstObject *object){int owner=class_index(klass->name);if(klass->parent[0]){int parent=class_index(klass->parent);if(parent<0){bal_runtime_error("unknown parent class '%s'.\n",klass->parent);ast_runtime_error=1;return 0;}if(!class_initialize_fields(&ast_classes[parent],object))return 0;}for(BalAstNode *member=klass->body?klass->body->child:NULL;member;member=member->next)if(member->kind==BAL_N_LET&&!member->is_static){char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));AstValue initial=eval(child_at(member,1));if(ast_runtime_error||!object_property_set(object,property_name,initial))return 0;int pi=object_property_index(object,property_name);if(pi>=0){object->properties[pi].is_private=member->visibility==1;object->properties[pi].owner_class=owner;}}return 1;}
+int bal_gui_dispatch_callback(const char *function_name) {
+    if (!function_name || ast_runtime_error) return 0;
+    for (int i = 0; i < ast_function_count; i++) {
+        if (strcmp(ast_functions[i].name, function_name) == 0) {
+            (void)invoke_ast_callable(ast_functions[i].params, ast_functions[i].body,
+                                      NULL, function_name, NULL, -1, 0);
+            return !ast_runtime_error;
+        }
+    }
+    bal_runtime_error("GUI callback '%s' is no longer registered.\n", function_name);
+    ast_runtime_error = 1;
+    return 0;
+}
+
 static AstValue eval_call(BalAstNode *n) {
     BalAstNode *name_node=child_at(n,0), *args=child_at(n,1);
     char name[100]; token_text(name_node->token,name,sizeof(name));
+    /* BAL SQL standard library: SQLite and PostgreSQL. */
+    if (strcmp(name, "sql_open") == 0) {
+        AstValue v[2]; char error[512];
+        if (!builtin_collect_args(args, v, 2, name) || !require_string(v[0], name) || !require_string(v[1], name)) return number_value(0);
+        int handle = bal_sql_open(v[0].text, v[1].text, error, sizeof(error));
+        if (!handle) { bal_runtime_error("sql_open(): %s.\n", error); ast_runtime_error=1; return number_value(0); }
+        return number_value(handle);
+    }
+    if (strcmp(name, "sql_close") == 0) {
+        AstValue v[1]; char error[512];
+        if (!builtin_collect_args(args, v, 1, name) || v[0].is_string || v[0].number < 1 || v[0].number > 32 || (int)v[0].number != v[0].number) {
+            bal_runtime_error("sql_close() expects a valid SQL connection handle.\n"); ast_runtime_error=1; return number_value(0);
+        }
+        if (!bal_sql_close((int)v[0].number, error, sizeof(error))) { bal_runtime_error("sql_close(): %s.\n", error); ast_runtime_error=1; return number_value(0); }
+        return number_value(1);
+    }
+    if (strcmp(name, "sql_exec") == 0) {
+        AstValue v[2]; char error[512]; long long changes=0;
+        if (!builtin_collect_args(args, v, 2, name) || v[0].is_string || v[0].number < 1 || v[0].number > 32 || (int)v[0].number != v[0].number || !require_string(v[1], name)) return number_value(0);
+        if (!bal_sql_exec((int)v[0].number, v[1].text, &changes, error, sizeof(error))) { bal_runtime_error("sql_exec(): %s.\n", error); ast_runtime_error=1; return number_value(0); }
+        return number_value((double)changes);
+    }
+    if (strcmp(name, "sql_query") == 0) {
+        AstValue v[2]; char error[512]; BalSqlResult *data;
+        if (!builtin_collect_args(args, v, 2, name) || v[0].is_string || v[0].number < 1 || v[0].number > 32 || (int)v[0].number != v[0].number || !require_string(v[1], name)) return number_value(0);
+        data = malloc(sizeof(*data));
+        if (!data) { bal_runtime_error("sql_query(): out of memory.\n"); ast_runtime_error=1; return number_value(0); }
+        if (!bal_sql_query((int)v[0].number, v[1].text, data, error, sizeof(error))) { free(data); bal_runtime_error("sql_query(): %s.\n", error); ast_runtime_error=1; return number_value(0); }
+        AstValue result; memset(&result,0,sizeof(result)); result.is_array=1; result.array=calloc(1,sizeof(AstArray));
+        runtime_set_kind(result.array,RUNTIME_ALLOC_ARRAY);
+        if (!result.array || !runtime_gc_root_push(&result)) { free(data); bal_runtime_error("sql_query(): out of memory.\n"); ast_runtime_error=1; return number_value(0); }
+        for (int i=0;i<data->row_count;i++) {
+            AstValue row; memset(&row,0,sizeof(row)); row.is_map=1; row.map=calloc(1,sizeof(AstMap)); runtime_set_kind(row.map,RUNTIME_ALLOC_MAP);
+            if (!row.map) { free(data); runtime_gc_root_pop(); bal_runtime_error("sql_query(): out of memory.\n"); ast_runtime_error=1; return number_value(0); }
+            for (int j=0;j<data->column_count;j++) {
+                AstMapEntry *items=realloc(row.map->items,(size_t)(row.map->count+1)*sizeof(AstMapEntry));
+                if (!items) { free(data); runtime_gc_root_pop(); bal_runtime_error("sql_query(): out of memory.\n"); ast_runtime_error=1; return number_value(0); }
+                row.map->items=items; AstMapEntry *entry=&items[row.map->count++];
+                snprintf(entry->key,sizeof(entry->key),"%s",data->columns[j]);
+                BalSqlCell *cell=&data->rows[i][j];
+                entry->value=cell->is_null?string_value("null"):(cell->is_number?number_value(cell->number):string_value(cell->value));
+            }
+            snprintf(row.text,sizeof(row.text),"<map:%d>",row.map->count);
+            AstValue *items=realloc(result.array->items,(size_t)(result.array->count+1)*sizeof(AstValue));
+            if (!items) { free(data); runtime_gc_root_pop(); bal_runtime_error("sql_query(): out of memory.\n"); ast_runtime_error=1; return number_value(0); }
+            result.array->items=items; result.array->items[result.array->count++]=row;
+        }
+        snprintf(result.text,sizeof(result.text),"<array:%d>",result.array->count); free(data); runtime_gc_root_pop(); return result;
+    }
+    /* BAL GUI standard library: gui_window(), gui_text(), gui_button(), gui_show(). */
+    if (strcmp(name, "gui_window") == 0) {
+        AstValue v[3];
+        if (!builtin_collect_args(args, v, 3, name)) return number_value(0);
+        if (!require_string(v[0], name) || v[1].is_string || v[2].is_string ||
+            v[1].number < 160 || v[2].number < 120 ||
+            v[1].number > 4096 || v[2].number > 4096) {
+            bal_runtime_error("gui_window() expects (title: string, width: number, height: number); dimensions must be 160..4096 by 120..4096.\n");
+            ast_runtime_error = 1; return number_value(0);
+        }
+        return number_value(bal_gui_window(v[0].text, (int)v[1].number, (int)v[2].number));
+    }
+    if (strcmp(name, "gui_text") == 0 || strcmp(name, "gui_label") == 0 || strcmp(name, "gui_button") == 0) {
+        AstValue v[1];
+        if (!builtin_collect_args(args, v, 1, name) || !require_string(v[0], name)) return number_value(0);
+        if (strcmp(name, "gui_text") == 0) return number_value(bal_gui_text(v[0].text));
+        if (strcmp(name, "gui_label") == 0) return number_value(bal_gui_label(v[0].text));
+        return number_value(bal_gui_button(v[0].text));
+    }
+    if (strcmp(name, "gui_on_click") == 0) {
+        BalAstNode *label_node = args ? args->child : NULL;
+        BalAstNode *callback_node = label_node ? label_node->next : NULL;
+        if (!label_node || !callback_node || callback_node->next ||
+            callback_node->kind != BAL_N_IDENTIFIER) {
+            bal_runtime_error("gui_on_click() expects (button_label: string, callback_function).\n");
+            ast_runtime_error = 1; return number_value(0);
+        }
+        AstValue label = eval(label_node);
+        if (ast_runtime_error || !require_string(label, name)) return number_value(0);
+        char callback_name[100];
+        token_text(callback_node->token, callback_name, sizeof(callback_name));
+        int exists = 0;
+        for (int i = 0; i < ast_function_count; i++)
+            if (strcmp(ast_functions[i].name, callback_name) == 0) { exists = 1; break; }
+        if (!exists) {
+            bal_runtime_error("gui_on_click() callback function '%s' is not defined.\n", callback_name);
+            ast_runtime_error = 1; return number_value(0);
+        }
+        if (!bal_gui_on_click(label.text, callback_name)) {
+            bal_runtime_error("gui_on_click() could not find one unique button named '%s'.\n", label.text);
+            ast_runtime_error = 1; return number_value(0);
+        }
+        return number_value(1);
+    }
+    if (strcmp(name, "gui_input") == 0) {
+        AstValue v[2];
+        if (!builtin_collect_args(args, v, 2, name) || !require_string(v[0], name) || !require_string(v[1], name)) return number_value(-1);
+        return number_value(bal_gui_input(v[0].text, v[1].text));
+    }
+    if (strcmp(name, "gui_style") == 0) {
+        AstValue v[3];
+        if (!builtin_collect_args(args, v, 3, name) || !require_string(v[0], name) || !require_string(v[1], name) || !require_string(v[2], name)) return number_value(0);
+        return number_value(bal_gui_style(v[0].text, v[1].text, v[2].text));
+    }
+    if (strcmp(name, "gui_layout") == 0) {
+        AstValue v[1];
+        if (!builtin_collect_args(args, v, 1, name) || v[0].is_string || v[0].number < 1 || v[0].number > 6) {
+            bal_runtime_error("gui_layout() expects a column count from 1 to 6.\\n"); ast_runtime_error=1; return number_value(0);
+        }
+        return number_value(bal_gui_layout((int)v[0].number));
+    }
+    if (strcmp(name, "gui_value") == 0) {
+        AstValue v[1];
+        if (!builtin_collect_args(args, v, 1, name) || v[0].is_string || v[0].number < 0 || v[0].number >= 128) {
+            bal_runtime_error("gui_value() expects a valid input field id.\\n"); ast_runtime_error=1; return string_value("");
+        }
+        const char *value = bal_gui_value((int)v[0].number);
+        if (!value) { bal_runtime_error("gui_value() id is not an input field.\\n"); ast_runtime_error=1; return string_value(""); }
+        return string_value(value);
+    }
+    if (strcmp(name, "gui_event") == 0) {
+        if (args && args->child) {
+            bal_runtime_error("gui_event() expects no arguments.\\n");
+            ast_runtime_error = 1;
+            return string_value("");
+        }
+        return string_value(bal_gui_event());
+    }
+    if (strcmp(name, "gui_show") == 0) {
+        AstValue v[2];
+        int count = 0;
+        for (BalAstNode *a = args ? args->child : NULL; a; a = a->next) {
+            if (count >= 2) { bal_runtime_error("gui_show() expects target and optional output path.\n"); ast_runtime_error=1; return number_value(0); }
+            v[count++] = eval(a);
+            if (ast_runtime_error) return number_value(0);
+        }
+        if (count < 1 || !require_string(v[0], name) ||
+            (count == 2 && !require_string(v[1], name))) {
+            bal_runtime_error("gui_show() expects gui_show(\"browser\"|\"desktop\", optional_path).\n");
+            ast_runtime_error=1; return number_value(0);
+        }
+        int ok = bal_gui_show(v[0].text, count == 2 ? v[1].text : NULL);
+        if (!ok) {
+            bal_runtime_error("cannot open GUI target '%s'. Rebuild with BAL_GUI_X11 and X11 development libraries for desktop; use gui_show(\"browser\") for browser output.\n", v[0].text);
+            ast_runtime_error=1; return number_value(0);
+        }
+        return number_value(1);
+    }
     int variable=variable_index(name);
     if(variable>=0&&ast_vars[variable].value.is_remember&&ast_vars[variable].value.remember){
         AstRemember *remember=ast_vars[variable].value.remember;
@@ -567,7 +731,7 @@ static AstValue eval_call(BalAstNode *n) {
     }
     int class_id = class_index(name);
     if (class_id >= 0) {
-        if(ast_classes[class_id].is_abstract){bal_runtime_error("cannot instantiate abstract class '%s'.\\n",name);ast_runtime_error=1;return number_value(0);}
+        if(ast_classes[class_id].is_abstract){bal_runtime_error("cannot instantiate abstract class '%s'.\n",name);ast_runtime_error=1;return number_value(0);}
         if (ast_live_object_count >= AST_MAX_OBJECTS) {
             bal_runtime_error("object limit exceeded.\n");
             ast_runtime_error = 1;
@@ -589,7 +753,7 @@ static AstValue eval_call(BalAstNode *n) {
         if(!class_initialize_fields(&ast_classes[class_id],object)){free(object->properties);free(object);if(ast_live_object_count)ast_live_object_count--;runtime_gc_root_pop();return number_value(0);}
         int initializer_owner=-1;BalAstNode *initializer=class_method_from(class_id,"init",&initializer_owner);
         if(initializer){(void)invoke_ast_callable(child_at(initializer,1),child_at(initializer,2),args,"constructor",object,initializer_owner,0);if(ast_runtime_error){free(object->properties);free(object);if(ast_live_object_count)ast_live_object_count--;runtime_gc_root_pop();return number_value(0);}}
-        else if(args&&args->child){bal_runtime_error("class '%s' has no init() constructor but arguments were provided.\\n",name);ast_runtime_error=1;free(object->properties);free(object);if(ast_live_object_count)ast_live_object_count--;runtime_gc_root_pop();return number_value(0);}
+        else if(args&&args->child){bal_runtime_error("class '%s' has no init() constructor but arguments were provided.\n",name);ast_runtime_error=1;free(object->properties);free(object);if(ast_live_object_count)ast_live_object_count--;runtime_gc_root_pop();return number_value(0);}
         AstValue result; memset(&result, 0, sizeof(result));
         result.is_object = 1; result.object = object;
         snprintf(result.text, sizeof(result.text), "<%s object #%lu>", object->class_name, object->id);
@@ -904,7 +1068,7 @@ static AstValue eval_impl(BalAstNode *n) {
     }
     if(n->kind==BAL_N_METHOD_CALL){
         BalAstNode *receiver_node=child_at(n,0);char method_name[100];token_text(child_at(n,1)->token,method_name,sizeof(method_name));
-        if(receiver_node&&receiver_node->kind==BAL_N_IDENTIFIER){char class_name[100];token_text(receiver_node->token,class_name,sizeof(class_name));int ci=class_index(class_name);if(ci>=0){int owner=-1;BalAstNode *method=class_static_method_from(ci,method_name,&owner);if(!method){bal_runtime_error("class '%s' has no static method '%s'.\\n",class_name,method_name);ast_runtime_error=1;return number_value(0);}if(method->visibility==1&&ast_current_class_index!=owner){bal_runtime_error("private static method access denied.\\n");ast_runtime_error=1;return number_value(0);}return invoke_ast_callable(child_at(method,1),child_at(method,2),child_at(n,2),method_name,NULL,owner,0);}}
+        if(receiver_node&&receiver_node->kind==BAL_N_IDENTIFIER){char class_name[100];token_text(receiver_node->token,class_name,sizeof(class_name));int ci=class_index(class_name);if(ci>=0){int owner=-1;BalAstNode *method=class_static_method_from(ci,method_name,&owner);if(!method){bal_runtime_error("class '%s' has no static method '%s'.\n",class_name,method_name);ast_runtime_error=1;return number_value(0);}if(method->visibility==1&&ast_current_class_index!=owner){bal_runtime_error("private static method access denied.\n");ast_runtime_error=1;return number_value(0);}return invoke_ast_callable(child_at(method,1),child_at(method,2),child_at(n,2),method_name,NULL,owner,0);}}
         AstValue receiver=eval(receiver_node);
         if(ast_runtime_error)return number_value(0);
         if(receiver.is_array&&receiver.array){
@@ -925,10 +1089,10 @@ static AstValue eval_impl(BalAstNode *n) {
             }
             bal_runtime_error("unknown array method '%s'.\n",method_name);ast_runtime_error=1;return number_value(0);
         }
-        if(!receiver.is_object||!receiver.object){bal_runtime_error("method call requires an object receiver or class static method.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!receiver.is_object||!receiver.object){bal_runtime_error("method call requires an object receiver or class static method.\n");ast_runtime_error=1;return number_value(0);}
         int ci=receiver.is_super?ast_super_class_index:class_index(receiver.object->class_name);int method_owner=-1;BalAstNode *method=class_method_from(ci,method_name,&method_owner);
-        if(!method||method->is_static){bal_runtime_error("class '%s' has no instance method '%s'.\\n",receiver.object->class_name,method_name);ast_runtime_error=1;return number_value(0);}
-        if(method->visibility==1&&ast_current_class_index!=method_owner){bal_runtime_error("private method access denied.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!method||method->is_static){bal_runtime_error("class '%s' has no instance method '%s'.\n",receiver.object->class_name,method_name);ast_runtime_error=1;return number_value(0);}
+        if(method->visibility==1&&ast_current_class_index!=method_owner){bal_runtime_error("private method access denied.\n");ast_runtime_error=1;return number_value(0);}
         return invoke_ast_callable(child_at(method,1),child_at(method,2),child_at(n,2),method_name,receiver.object,method_owner,0);
     }
 if(n->kind==BAL_N_MEMBER){
@@ -950,13 +1114,13 @@ if(n->kind==BAL_N_MEMBER){
                 int owner=-1;
                 int index=static_property_owner(ci,property,&owner);
                 if(index<0){
-                    bal_runtime_error("class '%s' has no static property '%s'.\\n",base_name,property);
+                    bal_runtime_error("class '%s' has no static property '%s'.\n",base_name,property);
                     ast_runtime_error=1;
                     return number_value(0);
                 }
                 AstProperty *field=&ast_classes[owner].static_properties[index];
                 if(field->is_private&&ast_current_class_index!=field->owner_class){
-                    bal_runtime_error("private static property access denied.\\n");
+                    bal_runtime_error("private static property access denied.\n");
                     ast_runtime_error=1;
                     return number_value(0);
                 }
@@ -965,10 +1129,10 @@ if(n->kind==BAL_N_MEMBER){
         }
         AstValue base=eval(base_node);
         if(ast_runtime_error)return number_value(0);
-        if(!base.is_object||!base.object){bal_runtime_error("property access requires an object or class static property.\\n");ast_runtime_error=1;return number_value(0);}
+        if(!base.is_object||!base.object){bal_runtime_error("property access requires an object or class static property.\n");ast_runtime_error=1;return number_value(0);}
         int index=object_property_index(base.object,property);
-        if(index<0){bal_runtime_error("object '%s' has no property '%s'.\\n",base.object->class_name,property);ast_runtime_error=1;return number_value(0);}
-        AstProperty *field=&base.object->properties[index];if(field->is_private&&ast_current_class_index!=field->owner_class){bal_runtime_error("private property access denied.\\n");ast_runtime_error=1;return number_value(0);}
+        if(index<0){bal_runtime_error("object '%s' has no property '%s'.\n",base.object->class_name,property);ast_runtime_error=1;return number_value(0);}
+        AstProperty *field=&base.object->properties[index];if(field->is_private&&ast_current_class_index!=field->owner_class){bal_runtime_error("private property access denied.\n");ast_runtime_error=1;return number_value(0);}
         return base.object->properties[index].value;
     }
     if(n->kind==BAL_N_INDEX){
@@ -978,7 +1142,7 @@ if(n->kind==BAL_N_MEMBER){
         }
         return base.array->items[(int)ix.number];
     }
-    if(n->kind==BAL_N_IDENTIFIER){char b[100];token_text(n->token,b,sizeof(b));if(strcmp(b,"super")==0){int ti=variable_index("this");if(ast_super_class_index<0||ti<0||!ast_vars[ti].value.is_object){bal_runtime_error("super is only available inside a class method with a parent class.\\n");ast_runtime_error=1;return number_value(0);}AstValue value=ast_vars[ti].value;value.is_super=1;return value;}int i=variable_index(b);if(i<0){bal_runtime_error("unknown variable '%s'.\n",b);ast_runtime_error=1;return number_value(0);}return ast_vars[i].value;}
+    if(n->kind==BAL_N_IDENTIFIER){char b[100];token_text(n->token,b,sizeof(b));if(strcmp(b,"super")==0){int ti=variable_index("this");if(ast_super_class_index<0||ti<0||!ast_vars[ti].value.is_object){bal_runtime_error("super is only available inside a class method with a parent class.\n");ast_runtime_error=1;return number_value(0);}AstValue value=ast_vars[ti].value;value.is_super=1;return value;}int i=variable_index(b);if(i<0){bal_runtime_error("unknown variable '%s'.\n",b);ast_runtime_error=1;return number_value(0);}return ast_vars[i].value;}
     if(n->kind==BAL_N_CALL)return eval_call(n);
     if(n->kind==BAL_N_UNARY){AstValue v=eval(child_at(n,0));if(v.is_string){bal_runtime_error("unary operator requires a number.\n");ast_runtime_error=1;return number_value(0);}return number_value(n->token.type==BAL_T_MINUS?-v.number:v.number);}
     if(n->kind==BAL_N_BINARY){
@@ -1022,7 +1186,7 @@ static AstValue eval(BalAstNode *n) {
 }
 static int bal_register_ast_functions(BalAstNode *root) {
     for(BalAstNode*n=root?root->child:NULL;n;n=n->next) if(n->kind==BAL_N_FUNCTION) {
-        if(n->visibility==1||n->is_static){bal_runtime_error("private/static functions are only valid inside classes.\\n");return 0;}
+        if(n->visibility==1||n->is_static){bal_runtime_error("private/static functions are only valid inside classes.\n");return 0;}
         if(ast_function_count>=AST_MAX_FUNCTIONS){bal_runtime_error("function limit exceeded.\n");return 0;}
         BalAstNode *name=child_at(n,0),*params=child_at(n,1),*body=child_at(n,2);char b[100];token_text(name->token,b,sizeof(b));
         for(int i=0;i<ast_function_count;i++) if(strcmp(ast_functions[i].name,b)==0){bal_runtime_error("duplicate function '%s'.\n",b);return 0;}
@@ -1034,11 +1198,11 @@ static int bal_register_ast_functions(BalAstNode *root) {
 static int bal_register_ast_classes(BalAstNode *root) {
     for(BalAstNode *n=root?root->child:NULL;n;n=n->next) if(n->kind==BAL_N_INTERFACE){
         char name[100];token_text(child_at(n,0)->token,name,sizeof(name));
-        if(interface_index(name)>=0){bal_runtime_error("duplicate interface '%s'.\\n",name);return 0;}
-        if(ast_interface_count>=AST_MAX_CLASSES){bal_runtime_error("interface limit exceeded.\\n");return 0;}
+        if(interface_index(name)>=0){bal_runtime_error("duplicate interface '%s'.\n",name);return 0;}
+        if(ast_interface_count>=AST_MAX_CLASSES){bal_runtime_error("interface limit exceeded.\n");return 0;}
         ast_interfaces[ast_interface_count].body=child_at(n,1);
         snprintf(ast_interfaces[ast_interface_count++].name,100,"%s",name);
-        for(BalAstNode *m=child_at(n,1)->child;m;m=m->next)if(m->kind!=BAL_N_FUNCTION){bal_runtime_error("interfaces may only declare methods.\\n");return 0;}
+        for(BalAstNode *m=child_at(n,1)->child;m;m=m->next)if(m->kind!=BAL_N_FUNCTION){bal_runtime_error("interfaces may only declare methods.\n");return 0;}
     }
     for (BalAstNode *n = root ? root->child : NULL; n; n = n->next) {
         if (n->kind != BAL_N_CLASS) continue;
@@ -1070,8 +1234,8 @@ static int bal_register_ast_classes(BalAstNode *root) {
         snprintf(ast_classes[ast_class_count].name, sizeof(ast_classes[ast_class_count].name), "%s", name);
         snprintf(ast_classes[ast_class_count].parent, sizeof(ast_classes[ast_class_count].parent), "%s", parent);
         ast_classes[ast_class_count].is_abstract=n->is_abstract;
-        for(BalAstNode *it=interfaces_node?interfaces_node->child:NULL;it;it=it->next){char iname[100];token_text(it->token,iname,sizeof(iname));if(interface_index(iname)<0){bal_runtime_error("unknown interface '%s'.\\n",iname);return 0;}if(ast_classes[ast_class_count].interface_count>=16){bal_runtime_error("class interface limit exceeded.\\n");return 0;}snprintf(ast_classes[ast_class_count].interfaces[ast_classes[ast_class_count].interface_count++],100,"%s",iname);}
-        for(BalAstNode *member=body?body->child:NULL;member;member=member->next)if((member->visibility||member->is_static)&&(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION)){bal_runtime_error("visibility modifier only applies to class fields and methods.\\n");return 0;}
+        for(BalAstNode *it=interfaces_node?interfaces_node->child:NULL;it;it=it->next){char iname[100];token_text(it->token,iname,sizeof(iname));if(interface_index(iname)<0){bal_runtime_error("unknown interface '%s'.\n",iname);return 0;}if(ast_classes[ast_class_count].interface_count>=16){bal_runtime_error("class interface limit exceeded.\n");return 0;}snprintf(ast_classes[ast_class_count].interfaces[ast_classes[ast_class_count].interface_count++],100,"%s",iname);}
+        for(BalAstNode *member=body?body->child:NULL;member;member=member->next)if((member->visibility||member->is_static)&&(member->kind!=BAL_N_LET&&member->kind!=BAL_N_FUNCTION)){bal_runtime_error("visibility modifier only applies to class fields and methods.\n");return 0;}
         ast_classes[ast_class_count].body = body;
         int registered_class=ast_class_count++;
         for(BalAstNode *member=body?body->child:NULL;member;member=member->next){
@@ -1079,7 +1243,7 @@ static int bal_register_ast_classes(BalAstNode *root) {
                 char property_name[100];token_text(child_at(member,0)->token,property_name,sizeof(property_name));
                 AstValue initial=eval(child_at(member,1));if(ast_runtime_error)return 0;
                 AstClass *klass=&ast_classes[registered_class];int pi=static_property_index(klass,property_name);
-                if(pi<0){if(klass->static_property_count>=128){bal_runtime_error("static property limit exceeded.\\n");return 0;}pi=klass->static_property_count++;memset(&klass->static_properties[pi],0,sizeof(AstProperty));snprintf(klass->static_properties[pi].name,sizeof(klass->static_properties[pi].name),"%s",property_name);}
+                if(pi<0){if(klass->static_property_count>=128){bal_runtime_error("static property limit exceeded.\n");return 0;}pi=klass->static_property_count++;memset(&klass->static_properties[pi],0,sizeof(AstProperty));snprintf(klass->static_properties[pi].name,sizeof(klass->static_properties[pi].name),"%s",property_name);}
                 klass->static_properties[pi].value=initial;klass->static_properties[pi].is_private=member->visibility==1;klass->static_properties[pi].owner_class=registered_class;
             }
         }
@@ -1091,12 +1255,12 @@ static int bal_register_ast_classes(BalAstNode *root) {
                 char mn[100];token_text(child_at(req,0)->token,mn,sizeof(mn));BalAstNode *impl=class_method_from(ci,mn,NULL);
                 int need=0,have=0;for(BalAstNode *p=child_at(req,1)->child;p;p=p->next)need++;
                 if(impl)for(BalAstNode *p=child_at(impl,1)->child;p;p=p->next)have++;
-                if(!impl||need!=have){bal_runtime_error("class '%s' does not implement interface method '%s'.\\n",ast_classes[ci].name,mn);return 0;}
+                if(!impl||need!=have){bal_runtime_error("class '%s' does not implement interface method '%s'.\n",ast_classes[ci].name,mn);return 0;}
             }
         }
         for(int owner=ci;owner>=0;owner=ast_classes[owner].parent[0]?class_index(ast_classes[owner].parent):-1)
             for(BalAstNode *m=ast_classes[owner].body?ast_classes[owner].body->child:NULL;m;m=m->next)if(m->kind==BAL_N_FUNCTION&&m->is_abstract){
-                char mn[100];token_text(child_at(m,0)->token,mn,sizeof(mn));if(!class_method_from(ci,mn,NULL)){bal_runtime_error("class '%s' does not implement abstract method '%s'.\\n",ast_classes[ci].name,mn);return 0;}
+                char mn[100];token_text(child_at(m,0)->token,mn,sizeof(mn));if(!class_method_from(ci,mn,NULL)){bal_runtime_error("class '%s' does not implement abstract method '%s'.\n",ast_classes[ci].name,mn);return 0;}
             }
     }
     return 1;
@@ -1169,7 +1333,7 @@ static void execute(BalAstNode *n) {
     }
     if(n->kind==BAL_N_EXPRESSION){(void)eval(child_at(n,0));return;}
     if(n->kind==BAL_N_LET){
-        if(n->visibility==1||n->is_static){bal_runtime_error("private/static fields are only valid inside classes.\\n");ast_runtime_error=1;return;}
+        if(n->visibility==1||n->is_static){bal_runtime_error("private/static fields are only valid inside classes.\n");ast_runtime_error=1;return;}
         BalAstNode *name_node=child_at(n,0),*value_node=child_at(n,1);
         char name[100]; token_text(name_node->token,name,sizeof(name));
         AstValue value=eval(value_node); if(ast_runtime_error)return;
@@ -1187,11 +1351,11 @@ static void execute(BalAstNode *n) {
     }
     if(n->kind==BAL_N_MEMBER_ASSIGN){
         BalAstNode *target=child_at(n,0),*base_node=child_at(target,0);char property[100];token_text(child_at(target,1)->token,property,sizeof(property));
-        if(base_node&&base_node->kind==BAL_N_IDENTIFIER){char class_name[100];token_text(base_node->token,class_name,sizeof(class_name));int ci=class_index(class_name);if(ci>=0){int owner=-1;int index=static_property_owner(ci,property,&owner);if(index<0){bal_runtime_error("class '%s' has no static property '%s'.\\n",class_name,property);ast_runtime_error=1;return;}AstProperty *field=&ast_classes[owner].static_properties[index];if(field->is_private&&ast_current_class_index!=field->owner_class){bal_runtime_error("private static property write denied.\\n");ast_runtime_error=1;return;}AstValue value=eval(child_at(n,1));if(!ast_runtime_error)field->value=value;return;}}
+        if(base_node&&base_node->kind==BAL_N_IDENTIFIER){char class_name[100];token_text(base_node->token,class_name,sizeof(class_name));int ci=class_index(class_name);if(ci>=0){int owner=-1;int index=static_property_owner(ci,property,&owner);if(index<0){bal_runtime_error("class '%s' has no static property '%s'.\n",class_name,property);ast_runtime_error=1;return;}AstProperty *field=&ast_classes[owner].static_properties[index];if(field->is_private&&ast_current_class_index!=field->owner_class){bal_runtime_error("private static property write denied.\n");ast_runtime_error=1;return;}AstValue value=eval(child_at(n,1));if(!ast_runtime_error)field->value=value;return;}}
         AstValue base=eval(base_node);
         if(ast_runtime_error)return;
-        if(!base.is_object||!base.object){bal_runtime_error("property assignment requires an object or class static property.\\n");ast_runtime_error=1;return;}
-        int pi=object_property_index(base.object,property);if(pi>=0&&base.object->properties[pi].is_private&&ast_current_class_index!=base.object->properties[pi].owner_class){bal_runtime_error("private property write denied.\\n");ast_runtime_error=1;return;}
+        if(!base.is_object||!base.object){bal_runtime_error("property assignment requires an object or class static property.\n");ast_runtime_error=1;return;}
+        int pi=object_property_index(base.object,property);if(pi>=0&&base.object->properties[pi].is_private&&ast_current_class_index!=base.object->properties[pi].owner_class){bal_runtime_error("private property write denied.\n");ast_runtime_error=1;return;}
         AstValue value=eval(child_at(n,1));if(!ast_runtime_error)object_property_set(base.object,property,value);return;
     }
     if(n->kind==BAL_N_INDEX_ASSIGN){
@@ -1305,6 +1469,8 @@ static void execute(BalAstNode *n) {
     bal_runtime_error("unsupported statement node.\n");ast_runtime_error=1;
 }
 void bal_runtime_shutdown(void) {
+    bal_sql_shutdown();
+    bal_gui_reset();
     /* Module ASTs belong to the parser allocator, not the runtime arena. */
     for (int i = 0; i < ast_module_count; i++) {
         if (ast_module_roots[i]) bal_ast_free(ast_module_roots[i]);
