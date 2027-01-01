@@ -22,8 +22,20 @@ function add_student() {
     let scourse = trim(gui_value(course_field))
     let slevel = trim(gui_value(level_field))
 
-    if length(sid) == 0 or length(sname) == 0 or length(scourse) == 0 or length(slevel) == 0 {
-        show("Complete all four fields before adding a student.")
+    if length(sid) == 0 {
+        show("Student ID is required.")
+        return
+    }
+    if length(sname) == 0 {
+        show("Full name is required.")
+        return
+    }
+    if length(scourse) == 0 {
+        show("Course / Department is required.")
+        return
+    }
+    if length(slevel) == 0 {
+        show("Academic level is required.")
         return
     }
 
@@ -67,8 +79,20 @@ function update_student() {
     let sname = trim(gui_value(name_field))
     let scourse = trim(gui_value(course_field))
     let slevel = trim(gui_value(level_field))
-    if length(sid) == 0 or length(sname) == 0 or length(scourse) == 0 or length(slevel) == 0 {
-        show("Enter the student ID and all updated fields.")
+    if length(sid) == 0 {
+        show("Student ID is required for an update.")
+        return
+    }
+    if length(sname) == 0 {
+        show("Full name is required for an update.")
+        return
+    }
+    if length(scourse) == 0 {
+        show("Course / Department is required for an update.")
+        return
+    }
+    if length(slevel) == 0 {
+        show("Academic level is required for an update.")
         return
     }
     sql_exec(db, "UPDATE students SET name = '" + sql_text(sname) + "', course = '" + sql_text(scourse) + "', level = '" + sql_text(slevel) + "' WHERE id = '" + sql_text(sid) + "'")
