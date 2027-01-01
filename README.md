@@ -185,6 +185,10 @@ Current implementation safeguards include up to 256 map entries.
 
 Run `bal examples/student_management.bal` to use the console student manager. It supports adding, listing, searching, updating and soft-deleting records. Records persist in `students.db` in the current working directory, so run the program from a directory where you want that data file stored. The current `read_file()` runtime limit means this example database is limited to 500 characters. The `|` and `~` characters are reserved as storage separators in student fields.
 
+### BA Student Manager 2.0
+
+The dual-interface student manager example is `examples/student_manager_2.bal`. It uses SQLite for persistent student records and provides add, list, search, update and delete callbacks in native desktop mode. It can also generate a browser HTML preview. See [the Student Manager 2.0 guide](docs/STUDENT_MANAGER_2.md) for Android/X11 setup and the current browser-preview limitation.
+
 ### Error handling and modules
 
 ~~~bal
